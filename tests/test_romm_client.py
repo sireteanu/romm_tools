@@ -35,7 +35,22 @@ def test_held_save_is_uploaded_as_a_new_version(romm, tmp_path):
     romm._request("POST", f"/debug/hold/{item['id']}")
     with pytest.raises(RommConflict):
         romm.upload("saves", f, 42, item["id"])
-    assert romm.upload("saves", f, 42, None)["id"] != item["id"]
+    # a new save with the held save's name would replace it: RomM 5.5 refuses that too
+    with pytest.raises(RommConflict):
+        romm.upload("saves", f, 42, None, upload_name=item["file_name"])
+    # uploading into the slot files it as the channel's next version, under a tagged name
+    got = romm.upload("saves", f, 42, None, upload_name=item["file_name"], slot="autosave")
+    assert got["id"] != item["id"] and got["slot"] == "autosave" and got["file_name"] != item["file_name"]
+
+
+def test_state_uploads_name_the_device_on_romm_5_5(romm, tmp_path, monkeypatch):
+    romm.device_id = romm.register_device("romm_tools on test", "2.0.0")
+    f = tmp_path / "Orbit Golf (USA).state1"
+    f.write_bytes(b"state")
+    monkeypatch.setattr(romm, "_version", "5.4.1")
+    assert "origin_device_id" not in romm.upload("states", f, 42, None)
+    monkeypatch.setattr(romm, "_version", "5.5.0")
+    assert romm.upload("states", f, 42, None)["origin_device_id"] == romm.device_id
 
 
 def test_download_receipt_is_sent_with_a_device(romm):
@@ -89,7 +104,7 @@ def test_pairing_from_the_settings_page_saves_the_token(romm, tmp_path, monkeypa
             break
         time.sleep(0.1)
     assert devices.pairing_status()["status"] == "paired" and devices.has_paired_token()
-    assert romm.api_token == "rmm_mock_paired_token" and romm.device_id
+    assert romm.api_token.startswith("rmm_mock_paired_token") and romm.device_id
     fresh = RommClient(romm_url=romm.url, auth_type="http", romm_username="u", romm_password="p")
     devices.apply_saved(fresh)                       # next start: the paired token replaces the login
     assert fresh.auth_type == "api" and fresh.device_id == romm.device_id
@@ -115,3 +130,16 @@ def test_devices_page_lists_who_synced_what(romm, tmp_path):
     row = next(r for r in d["rows"] if r["file"] == "Lantern Keep (USA).srm")
     assert row["syncs"][romm.device_id]["current"] is True
     assert d["romm_devices"][0]["this_app"] is True
+
+
+def test_device_list_uses_the_login_after_pairing(romm):
+    """RomM 5.5 shows a paired token only its own device; the list still has the others (read with the login)."""
+    romm._request("POST", "/api/devices", json={"name": "Brick", "client": "grout", "hostname": "brick"})
+    start = romm.pair_start("romm_tools-test", "romm_tools on test", "2.0.0")
+    romm._request("POST", "/debug/pair/approve", params={"user_code": start["user_code"]})
+    got = romm.pair_poll(start["device_code"])
+    romm.use_token(got["access_token"])
+    romm.device_id = got["device_id"]
+    alone = romm._request("GET", "/api/devices").json()
+    assert [d["id"] for d in alone] == [romm.device_id]
+    assert {d["client"] for d in romm.list_devices()} == {"grout", "romm_tools"}

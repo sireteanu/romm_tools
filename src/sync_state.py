@@ -79,6 +79,7 @@ class PendingAction:
     romm_api: Optional[str] = None          # RomM list the file is in ("saves"/"states"); may differ from file_type
     romm_group: Optional[list] = None       # every RomM version of this file [[api, id], ...] (deleted together)
     emu: Optional[dict] = None              # standalone emulator unit {key, folder, unit, mode} (src/emusaves.py)
+    convert_core: Optional[str] = None      # RomM 5.5: download RomM's save converted for this emulator
     reason: str = ""
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     created_at: str = field(default_factory=utcnow_iso)

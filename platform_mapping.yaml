@@ -196,8 +196,7 @@ switch:
 # === ARCADE ===
 arcade:
   - arcade
-  - mame
-  - fba
+  # mame, fbneo and fba folders follow RomM: Arcade up to RomM 5.4, platforms of their own from 5.5
 
 neogeoarcade:
   - neogeoarcade

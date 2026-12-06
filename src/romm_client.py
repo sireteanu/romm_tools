@@ -6,8 +6,10 @@ plain-language errors (RommUnreachable, RommAuthError, RommConflict, RuntimeErro
 What it covers (RomM 4.5+; newer endpoints are used only when the server has them):
 - library: /api/roms (paged, per platform), /api/platforms, /api/platforms/supported, renaming a ROM
 - saves/states: list, download, upload/replace (with device_id + content_hash on RomM 5.4+, which makes
-  RomM refuse a stale upload with 409), delete, "downloaded" receipts
-- devices (RomM 5.4+): register this app as a device, list devices, pair by code (no API token needed)
+  RomM refuse a stale upload with 409), delete, "downloaded" receipts; RomM 5.5: upload into a save
+  channel's slot, device_id on state uploads, saves converted for another emulator (`core`)
+- devices (RomM 5.4+): register this app as a device, list devices (with the login from the settings:
+  RomM 5.5 shows a paired token only its own device), pair by code (no API token needed)
 - memory cards (RomM 5.4+): whole-card images for emulators with one card shared by many games
 - gamelist.xml export (RomM 4.x+)
 """
@@ -77,6 +79,9 @@ class RommClient:
         self.api_limit = api_limit
         self.auth_type = auth_type.split("#")[0].strip().lower()  # tolerate "api  # comment" from .env files
         self.api_token = romm_api_token
+        # The login from the settings, kept when use_token() switches to the token RomM issued at pairing: on RomM
+        # 5.5 a paired token only sees its own device, so the device list is read with this login.
+        self._login = (self.auth_type, romm_api_token, romm_username, romm_password)
         # Set when this app is registered as a RomM device (src/devices.py); sent with uploads/downloads.
         self.device_id: Optional[str] = None
         self._version: Optional[str] = None
@@ -92,10 +97,18 @@ class RommClient:
         """Switch to a bearer token (e.g. the one RomM issued when this app was paired)."""
         self.auth_type, self.api_token = "api", token
 
-    def _auth_kwargs(self) -> dict:
-        if self.auth_type == "api":
-            return {"headers": {"Authorization": f"Bearer {self.api_token}"}}
+    def _auth_kwargs(self, login: bool = False) -> dict:
+        auth_type, token = (self._login[0], self._login[1]) if login else (self.auth_type, self.api_token)
+        if auth_type == "api":
+            return {"headers": {"Authorization": f"Bearer {token}"}}
         return {"auth": HTTPBasicAuth(self.user, self.password)}
+
+    def _has_separate_login(self) -> bool:
+        """A login from the settings that isn't the paired token (True after use_token() with a configured login)."""
+        auth_type, token, user, password = self._login
+        if (auth_type, token) == (self.auth_type, self.api_token):
+            return False
+        return bool(token) if auth_type == "api" else bool(user and password)
 
     def absolute(self, path: str) -> str:
         """Turn a RomM-relative path (/assets/..., /api/raw/...) into a full URL."""
@@ -103,12 +116,14 @@ class RommClient:
             return path
         return f"{(self.url or '').rstrip('/')}/{path.lstrip('/')}"
 
-    def _request(self, method: str, path: str, *, timeout=60, auth: bool = True, ok=(), **kw) -> requests.Response:
+    def _request(self, method: str, path: str, *, timeout=60, auth: bool = True, ok=(), login: bool = False,
+                 **kw) -> requests.Response:
         """One RomM request. Raises RommUnreachable / RommAuthError / RommConflict / RuntimeError for errors,
-        except status codes listed in `ok`, which are returned to the caller."""
+        except status codes listed in `ok`, which are returned to the caller. login: use the login from the
+        settings instead of the paired token."""
         url = self.absolute(path)
         if auth:
-            for k, v in self._auth_kwargs().items():
+            for k, v in self._auth_kwargs(login).items():
                 if k == "headers":
                     kw["headers"] = {**v, **kw.get("headers", {})}
                 else:
@@ -219,6 +234,8 @@ class RommClient:
                 "limit": limit, "offset": offset,
                 # Ask RomM not to compute the gallery extras on every page (RomM 5.x; ignored by older versions).
                 "with_char_index": "false", "with_filter_values": "false", "with_rom_id_index": "false",
+                # RomM 5.5: leave out the raw IGDB/ScreenScraper/... metadata, which romm_tools never reads
+                "with_provider_metadata": "false",
                 **extra,
             }
             if offset:
@@ -273,6 +290,21 @@ class RommClient:
             r = self._request("GET", item["download_path"], timeout=120)
         return r.content
 
+    def download_converted(self, item: Dict, core: str) -> Optional[bytes]:
+        """RomM 5.5+: a save converted for another emulator (`core`, e.g. "mgba" or "snes9x"), when RomM can convert
+        it into one file. None when it can't (older RomM, a save type RomM can't convert, several files)."""
+        if not core or not self.at_least("5.5.0"):
+            return None
+        r = self._request("GET", f"/api/saves/{item['id']}/content", params={"core": core}, timeout=120,
+                          ok=(400, 404, 405, 409, 422, 500, 503))
+        if r.status_code >= 400:
+            logger.info(f"RomM couldn't convert {item.get('file_name')} for {core} ({r.status_code}): {r.text[:200]}")
+            return None
+        if "zip" in (r.headers.get("content-type") or "").lower():
+            logger.info(f"RomM converts {item.get('file_name')} for {core} into several files; not used.")
+            return None
+        return r.content
+
     def confirm_downloaded(self, kind: str, romm_id: int, content_hash: Optional[str]) -> None:
         """Tell RomM this device now holds that save (RomM 5.4+ with a registered device; saves only)."""
         if not self.device_id or kind != "saves":
@@ -286,18 +318,23 @@ class RommClient:
     def upload(self, kind: str, local_path: Path, rom_id: int, romm_id: int | None = None,
                screenshot: Path | None = None, upload_name: str | None = None, content: bytes | None = None,
                content_hash: Optional[str] = None, emulator: Optional[str] = None,
-               overwrite: bool = False) -> Dict:
+               overwrite: bool = False, slot: Optional[str] = None) -> Dict:
         """Create (romm_id=None) or replace (romm_id set) a save/state. content: send these bytes instead of the
         file (folder saves zipped on the fly). With a registered device, RomM refuses an upload over a copy that
-        changed since this device last synced it: RommConflict. overwrite=True is a choice made by the user."""
+        changed since this device last synced it: RommConflict. overwrite=True is a choice made by the user.
+        slot (saves, RomM 5.5+): file the upload as the next version of that slot's save channel."""
         field_name = "saveFile" if kind == "saves" else "stateFile"
         name = upload_name or local_path.name
         handles = []
         params: Dict[str, object] = {}
         if emulator:
             params["emulator"] = emulator
-        if self.device_id and kind == "saves":
+        if slot and kind == "saves":
+            params["slot"] = slot
+        if self.device_id and (kind == "saves" or self.at_least("5.5.0")):
+            # RomM 5.5 also records which device uploaded a state (origin_device_id)
             params["device_id"] = self.device_id
+        if self.device_id and kind == "saves":
             if content_hash:
                 params["content_hash"] = content_hash
             if overwrite:
@@ -377,6 +414,12 @@ class RommClient:
         return r.json() if r.status_code < 400 else self.list_all("saves")
 
     def list_devices(self) -> List[Dict]:
+        """The user's RomM devices. RomM 5.5 shows a paired token only its own device, so the list is read with
+        the login from the settings when there is one (the paired token if that login can't read it)."""
+        if self._has_separate_login():
+            r = self._request("GET", "/api/devices", timeout=30, ok=(401, 403, 404, 405), login=True)
+            if r.status_code < 400:
+                return r.json()
         r = self._request("GET", "/api/devices", timeout=30, ok=(401, 403, 404, 405))
         return r.json() if r.status_code < 400 else []
 
