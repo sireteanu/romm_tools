@@ -293,7 +293,7 @@ class SyncEngine:
             STATE.clear_error(f"dup:{game.platform}:{key}")
             d = decide(lf, rf, STATE.get_baseline(key), self.cfg.PUSH_NEW_MODE, pull_mode, force,
                        self.cfg.DELETE_MODE, remote_ids)
-            d = self._check_emulator(d, game.platform, rf)
+            d = self._check_emulator(d, game.platform, rf, self._convert_for(game.platform, rf))
 
             if d.kind is None:
                 STATE.drop_pending_for_key(key)
@@ -333,18 +333,42 @@ class SyncEngine:
         STATE.update_game(self.snapshot(game, remote_by_type, file_status))
 
     @staticmethod
-    def _check_emulator(d: Decision, folder: str, rf: Optional[dict]) -> Decision:
+    def _check_emulator(d: Decision, folder: str, rf: Optional[dict], convert: Optional[str] = None) -> Decision:
         """A download written by a different emulator than the one this folder is for waits for approval: save
-        files from different emulators (mGBA vs VBA-M, two PS1 cores...) often don't load in each other."""
+        files from different emulators (mGBA vs VBA-M, two PS1 cores...) often don't load in each other.
+        convert: RomM 5.5 can convert it for this folder's emulator (_convert_for), so it is downloaded converted."""
         if not (d.auto and d.kind in ("pull_new", "pull_update") and rf):
             return d
         mine, theirs = emulator_for(folder), rf.get("emulator")
         if mine and theirs and not same_emulator(mine, theirs):
+            if convert:
+                return Decision(d.kind, auto=True, convert=convert,
+                                reason=f"RomM's copy was written by {theirs}; RomM converts it for {mine}.")
             return Decision(d.kind, auto=False,
                             reason=f"RomM's copy was written by {theirs}, but this folder is set to {mine} (Platforms "
                                    f"page). Saves from different emulators often don't load in each other; check "
                                    f"before downloading.")
         return d
+
+    # Saves RomM couldn't convert: {(save id, updated_at)}. They fall back to waiting for approval.
+    _unconvertible: set = set()
+
+    def _convert_for(self, folder: str, rf: Optional[dict]) -> Optional[str]:
+        """The emulator to ask RomM (5.5+) to convert RomM's save for: this folder's emulator, when RomM's copy was
+        written by a different one. Saves only (states can't be converted); None otherwise."""
+        if not rf or rf.get("_api") != "saves":
+            return None
+        mine, theirs = emulator_for(folder), rf.get("emulator")
+        if not (mine and theirs) or same_emulator(mine, theirs):
+            return None
+        if (rf.get("id"), rf.get("updated_at")) in self._unconvertible:
+            return None
+        try:
+            if not self.romm.at_least("5.5.0"):
+                return None
+        except Exception:  # noqa: BLE001
+            return None
+        return re.sub(r"_libretro$", "", mine.strip().lower())
 
     def _check_cloud_sync_overlap(self, games: List[Game], remote) -> None:
         """Games this app syncs whose saves RetroArch Cloud Sync also uploads to RomM: two sync paths for the same
@@ -385,6 +409,7 @@ class SyncEngine:
             romm_api=rf.get("_api") if rf else None,
             romm_group=[list(x) for x in rf.get("_group", [])] if rf else None,
             reason=d.reason,
+            convert_core=d.convert,
         )
 
     def _discover_remote_only(self, remote, seen_rom_ids, srv, pull_mode, summary, scope: Optional[set] = None):
@@ -426,6 +451,9 @@ class SyncEngine:
                     self._evaluated.add(key)
                     d = decide(None, rf, STATE.get_baseline(key), self.cfg.PUSH_NEW_MODE, pull_mode,
                                delete_mode=self.cfg.DELETE_MODE)
+                    core = self._convert_for(folder.name, rf) if d.kind == "pull_new" else None
+                    if core:
+                        d.convert = core
                     if d.kind is None:
                         continue
                     action = self._build_action(d, game, ft, name, None, rf)
@@ -567,8 +595,15 @@ class SyncEngine:
         except RommConflict:
             if not action.romm_id:
                 raise
-            # RomM 5.5+: a save held by a save channel can't be replaced in place; upload it as the next version
-            logger.info(f"RomM keeps {path.name} as a fixed snapshot; uploading this as its next version.")
+            # RomM 5.5+: a save in a save channel can't be replaced in place. Upload it into the same slot, which RomM
+            # files as the channel's next version (without the slot it would land outside the channel, or be
+            # refused again when the names match).
+            held = self.romm.get_asset(kind, action.romm_id) or {}
+            if kind == "saves" and held.get("slot"):
+                extra["slot"] = held["slot"]
+                if held.get("emulator"):
+                    extra["emulator"] = held["emulator"]   # a slot keeps one history per emulator
+            logger.info(f"RomM keeps {path.name} in a save channel; uploading this as its next version.")
             resp = self.romm.upload(kind, path, action.rom_id, None, screenshot, **extra)
         STATE.set_baseline(action.key, local_hash, resp.get("updated_at"), resp.get("id"), resp.get("content_hash"))
         verb = "Updated" if action.romm_id else "Uploaded"
@@ -592,7 +627,15 @@ class SyncEngine:
             # We expected no local file. Something else owns this name; never overwrite it.
             raise StaleAction(f"{dest.name} already exists in your sync folder, so it wasn't overwritten. "
                               "It will be re-checked on the next sync.")
-        content = self.romm.download_asset(action.romm_api or KIND_API[action.file_type], item)
+        content = None
+        if action.convert_core:
+            content = self.romm.download_converted(item, action.convert_core)
+            if content is None:
+                self._unconvertible.add((item.get("id"), item.get("updated_at")))
+                raise StaleAction(f"RomM couldn't convert it for {action.convert_core}, so nothing was downloaded. "
+                                  "It waits for your approval on the next sync.")
+        if content is None:
+            content = self.romm.download_asset(action.romm_api or KIND_API[action.file_type], item)
         if dest.exists():
             self._backup_local(dest, action.platform)
         self._write_local(dest, content, parse_dt(item.get("updated_at")))

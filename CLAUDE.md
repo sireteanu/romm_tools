@@ -47,7 +47,8 @@ and tests create real symlinks - run the tests on Linux (CI: `.github/workflows/
 - RomM is reached only through `src/romm_client.py` (`RommClient`, alias `RommUser`): one session,
   timeouts, `RommUnreachable` / `RommAuthError` / `RommConflict`. Newer RomM endpoints are used only
   when the server has them (`at_least`, 404/405 tolerated); the mock RomM (`tests/mock_romm.py`,
-  shared `romm` fixture in `tests/conftest.py`) mirrors RomM 5.4 and RomM 5.5's held saves.
+  shared `romm` fixture in `tests/conftest.py`) mirrors RomM 5.4 and, with `S.version = "5.5.0-mock"`, RomM
+  5.5: held saves and slot uploads, device-bound paired tokens, converted save downloads (`core`).
 - One platform list: `src/platforms.py` `known_platforms()` = built-in `romm_slugs.py` + RomM's GitHub
   catalog + the user's RomM (`/api/platforms/supported`).
 - Logging: loguru everywhere (ROM folders' `log()` also feeds its Activity card); the Logs page shows
@@ -66,7 +67,9 @@ and tests create real symlinks - run the tests on Linux (CI: `.github/workflows/
   `tests/test_sync_engine.py`.
 - RomM device (RomM 5.4+, `src/devices.py`): uploads send `device_id` + `content_hash`; a 409 means
   RomM's copy changed - never force it, let the next sync offer a conflict (`overwrite` only when the
-  user chose "keep mine"). A 409 on replacing (RomM 5.5 snapshot) -> upload as a new version.
+  user chose "keep mine"). A 409 on replacing (RomM 5.5 save channel) -> upload into the held save's `slot` (the channel's next
+  version). `list_devices` uses the login from the settings (RomM 5.5 paired tokens see only their own device).
+  RomM 5.5 save conversion: `_convert_for` / `download_converted`; a refused conversion falls back to approval.
   The paired token lives in `/data/romm_device.json` (mode 600).
 - Save names (`src/sync_files.py` `save_style` / `name_in_style` / `remote_local_name`): a game's
   in-game save is one file whether it's `Game.srm`, `Game.gba.sav` (NextUI, what Grout uploads) or

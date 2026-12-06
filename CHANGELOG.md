@@ -9,6 +9,39 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-05
+
+Ready for RomM 5.5 (in beta now), and still works the same on RomM 5.4. Existing setups keep working: settings, data
+folder and stored files are unchanged.
+
+### New
+- **Saves converted for your emulator (RomM 5.5).** When RomM's newest save was written by a different emulator than
+  the one set for the folder (Platforms → Options → Emulator), RomM 5.5 converts it (GBA, DS, Sega cartridge saves
+  and more) and it's downloaded ready to load, without asking. A save RomM can't convert waits for your approval as
+  before. States are never converted.
+- **State uploads name this device** on RomM 5.5, the same as save uploads.
+
+### Improved
+- **Faster RomM library reads**: romm_tools asks RomM 5.5 to leave out the raw metadata from IGDB, ScreenScraper and
+  the other providers, which it never uses.
+- **Platform list for RomM pre-releases**: on a version like 5.5.0-beta.3, the platform list and folder aliases come
+  from that exact version.
+
+### Fixed
+- **Saves kept in a RomM 5.5 save channel.** RomM 5.5 doesn't let a save in a channel be replaced. romm_tools used to
+  upload the new copy as a separate save outside the channel (so RetroArch, Grout and the web player didn't get it),
+  and RomM could refuse that too. It now uploads into the save's slot, which RomM keeps as the channel's next
+  version.
+- **Device list after pairing.** On RomM 5.5 the token from *Pair with RomM* only sees its own device, so RetroArch
+  Cloud Sync and Grout devices went unnoticed. With a login also set, the device list is read with that login.
+- **Arcade platforms on RomM 5.5**, which has platforms of its own for MAME, FinalBurn Neo, FB Alpha, Naomi, Naomi 2,
+  Atomiswave, Chihiro, Triforce and Lindbergh, and moved CPS1-3, Model 1 and System 16/32 into Arcade:
+  - save sync sends `mame`, `fbneo` and `fba` folders to those platforms when your RomM has them (Arcade on RomM 5.4,
+    through RomM's own folder aliases). The built-in mapping no longer sends `mame` and `fba` to Arcade, and a saved
+    mapping that still has exactly those defaults is updated once.
+  - ROM folders writes `system.versions` lines only for boards your RomM has no platform for, and warns when a folder
+    points at a platform RomM 5.5 retired.
+
 ## [2.1.1] - 2026-11-15
 
 ### Fixed

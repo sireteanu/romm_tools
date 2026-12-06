@@ -60,9 +60,12 @@ class Store:
         self.device_sync: Dict[tuple, str] = {}     # (device_id, save_id) -> updated_at the device last held
         self.held: set = set()                      # save ids a RomM 5.5 snapshot holds (PUT answers 409)
         self.pairings: Dict[str, dict] = {}         # device_code -> {user_code, status}
+        self.token_devices: Dict[str, str] = {}     # paired token -> the device it is bound to
         self.cards: List[dict] = []
         self.card_versions: List[dict] = []
         self.exports: List[list] = []
+        self.version = "5.4.0-mock"                 # heartbeat version; "5.5.0-mock" turns on RomM 5.5 extras
+        self.unconvertible: set = set()             # save ids RomM 5.5 can't convert (400)
 
     def add_rom(self, rom_id: int, platform_id: int, fs_name: str, name: str):
         slug, display, _ = PLATFORMS[platform_id]
@@ -111,7 +114,7 @@ app = FastAPI(title="mock RomM")
 
 @app.get("/api/heartbeat")
 def heartbeat():
-    return {"SYSTEM": {"VERSION": "5.4.0-mock"}}
+    return {"SYSTEM": {"VERSION": S.version}}
 
 
 @app.get("/api/roms")
@@ -230,8 +233,11 @@ async def register_device(request: Request):
 
 
 @app.get("/api/devices")
-def list_devices():
-    return list(S.devices.values())
+def list_devices(request: Request):
+    # RomM 5.5: a token bound to one device (from pairing) sees only that device
+    token = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
+    bound = S.token_devices.get(token)
+    return [d for d in S.devices.values() if bound in (None, d["id"])]
 
 
 @app.post("/api/auth/device/init")
@@ -270,7 +276,9 @@ async def pair_token(request: Request):
                       "sync_mode": "api", "sync_enabled": True, "last_seen": now().isoformat(),
                       "created_at": now().isoformat(), "updated_at": now().isoformat()}
     p["status"] = "used"
-    return {"access_token": "rmm_mock_paired_token", "device_id": did, "scopes": ["assets.read", "assets.write"],
+    token = f"rmm_mock_paired_token_{did}"
+    S.token_devices[token] = did
+    return {"access_token": token, "device_id": did, "scopes": ["assets.read", "assets.write"],
             "expires_at": None}
 
 
@@ -332,9 +340,14 @@ def card_content(vid: int):
 
 
 @app.post("/debug/hold/{aid}")
-def debug_hold(aid: int):
-    """Pretend a RomM 5.5 snapshot holds this save: replacing it in place answers 409."""
+def debug_hold(aid: int, slot: Optional[str] = None):
+    """Pretend a RomM 5.5 snapshot holds this save: replacing it in place answers 409. slot: the save channel's
+    slot (RomM 5.5 moves slot saves into channels named after the slot)."""
     S.held.add(aid)
+    if slot:
+        for i in S.assets["saves"]:
+            if i["id"] == aid:
+                i["slot"] = slot
     return sorted(S.held)
 
 
@@ -421,10 +434,16 @@ def get_asset(kind: str, aid: int):
 
 
 @app.get("/api/{kind}/{aid}/content")
-def content(kind: str, aid: int):
+def content(kind: str, aid: int, core: Optional[str] = None):
     blob = S.blobs.get(f"{_kind(kind)}:{aid}")
     if blob is None:
         raise HTTPException(404)
+    if core and _kind(kind) == "saves" and S.version.startswith("5.5"):
+        # RomM 5.5: the save converted for another emulator (sigil); the mock tags the bytes with the core
+        if aid in S.unconvertible:
+            raise HTTPException(400, "Sigil cannot convert this save")
+        return Response(f"[{core}]".encode() + blob, media_type="application/octet-stream",
+                        headers={"X-Save-Path": "converted"})
     return Response(blob, media_type="application/octet-stream")
 
 
@@ -440,7 +459,8 @@ async def confirm_downloaded(aid: int, request: Request):
 
 @app.post("/api/{kind}")
 async def upload(kind: str, request: Request, rom_id: int, device_id: Optional[str] = None,
-                 content_hash: Optional[str] = None, emulator: Optional[str] = None, overwrite: bool = False):
+                 content_hash: Optional[str] = None, emulator: Optional[str] = None, overwrite: bool = False,
+                 slot: Optional[str] = None):
     if S.fail_uploads:
         raise HTTPException(403, "Forbidden: missing scope assets.write")
     form = await request.form()
@@ -449,7 +469,15 @@ async def upload(kind: str, request: Request, rom_id: int, device_id: Optional[s
         raise HTTPException(400, "missing file")
     data = await f.read()
     kind = _kind(kind)
-    if device_id and kind == "saves":
+    name = f.filename
+    if slot and kind == "saves":
+        # RomM 5.5: a slotted upload gets a version tag and becomes the slot's channel's next snapshot (held)
+        stem, dot, ext = name.partition(".")
+        name = f"{stem} [{now().strftime('%Y-%m-%d_%H-%M-%S')}]{dot}{ext}"
+    elif any(i["id"] in S.held and i["rom_id"] == rom_id and i["file_name"] == name for i in S.assets[kind]):
+        # RomM 5.5: an upload whose name matches a save in a channel would replace it (assert_backup)
+        raise HTTPException(409, f"{name} belongs to a sync channel and can't be changed directly")
+    if device_id and kind == "saves" and not slot:
         # RomM 5.4: a device's upload over a save with the same name replaces it, unless the save changed since
         # this device last synced it (409 "Save has been updated since your last sync").
         same = next((i for i in S.assets[kind] if i["rom_id"] == rom_id and i["file_name"] == f.filename
@@ -463,8 +491,11 @@ async def upload(kind: str, request: Request, rom_id: int, device_id: Optional[s
                         updated_at=now().isoformat(), origin_device_id=device_id, emulator=emulator or same["emulator"])
             S.device_sync[(device_id, same["id"])] = same["updated_at"]
             return same
-    item = S.add_asset(kind, rom_id, f.filename, data, with_screenshot="screenshotFile" in form)
+    item = S.add_asset(kind, rom_id, name, data, with_screenshot="screenshotFile" in form)
     item["emulator"] = emulator
+    if slot and kind == "saves":
+        item["slot"] = slot
+        S.held.add(item["id"])
     if device_id:
         item["origin_device_id"] = device_id
         S.device_sync[(device_id, item["id"])] = item["updated_at"]

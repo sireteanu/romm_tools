@@ -83,7 +83,10 @@ def fetch_catalog(romm_version: Optional[str] = None) -> dict:
     """Download the platform catalog from RomM's GitHub. Tries the tag matching your RomM version first."""
     refs = []
     if romm_version:
-        v = romm_version.split("-")[0].split("+")[0].strip()
+        full = romm_version.split("+")[0].strip().lstrip("v")
+        v = full.split("-")[0]
+        if re.match(r"^\d+\.\d+\.\d+-[0-9A-Za-z.]+$", full):
+            refs.append(full)          # a pre-release such as 5.5.0-beta.3 has its own tag
         if re.match(r"^\d+\.\d+\.\d+$", v):
             refs.append(v)
     refs.append("master")
@@ -191,6 +194,16 @@ def known_platforms() -> Dict[str, tuple]:
     return out
 
 
+def romm_has_platform(slug: str) -> Optional[bool]:
+    """Does the user's RomM version have this platform slug? From your RomM's own list when it was read, else
+    RomM's GitHub list at your version. None when neither is known."""
+    cat = get_catalog()
+    for key in ("server_platforms", "platforms"):
+        if cat.get(key):
+            return slug in cat[key]
+    return None
+
+
 def known_slugs() -> frozenset:
     known_platforms()
     return _known_cache["slugs"]
@@ -263,6 +276,9 @@ def effective_mapping_path(mounted: Optional[Path] = None) -> Optional[Path]:
 
 # Before romm_tools 2.1 the shipped defaults sent the PC Engine HuCard folders to RomM's CD platform.
 _PCE_HUCARD = {"tg16", "tg-16", "turbografx", "turbografx-16", "pc-engine", "pcengine"}
+# Before romm_tools 2.2 the shipped defaults sent "mame" and "fba" folders to "arcade". RomM's own folder aliases
+# do that up to RomM 5.4, and RomM 5.5 has platforms of their own for them, so the entries are dropped.
+_OLD_ARCADE_DEFAULT = ["arcade", "mame", "fba"]
 
 
 def upgrade_mapping() -> bool:
@@ -272,15 +288,22 @@ def upgrade_mapping() -> bool:
         mapping = load_mapping(ui_mapping_file())
     except Exception:  # noqa: BLE001
         return False
+    changed = False
     moved = [n for n in mapping.get("turbografx-cd", []) if n.lower() in _PCE_HUCARD]
-    if not moved:
-        return False
-    mapping["turbografx-cd"] = [n for n in mapping["turbografx-cd"] if n not in moved]
-    mapping["tg16"] = sorted(set(mapping.get("tg16", [])) | set(moved), key=str.lower)
-    save_mapping(mapping)
-    logger.info(f"Platform mapping: {', '.join(moved)} now point at TurboGrafx-16/PC Engine (tg16) instead of the "
-                "CD platform (older versions mapped them wrongly).")
-    return True
+    if moved:
+        mapping["turbografx-cd"] = [n for n in mapping["turbografx-cd"] if n not in moved]
+        mapping["tg16"] = sorted(set(mapping.get("tg16", [])) | set(moved), key=str.lower)
+        logger.info(f"Platform mapping: {', '.join(moved)} now point at TurboGrafx-16/PC Engine (tg16) instead of "
+                    "the CD platform (older versions mapped them wrongly).")
+        changed = True
+    if sorted(n.lower() for n in mapping.get("arcade", [])) == sorted(_OLD_ARCADE_DEFAULT):   # as it was seeded
+        mapping["arcade"] = ["arcade"]
+        logger.info("Platform mapping: mame and fba folders now follow RomM (Arcade up to RomM 5.4, their own "
+                    "platforms from RomM 5.5).")
+        changed = True
+    if changed:
+        save_mapping(mapping)
+    return changed
 
 
 def ensure_mapping_seeded(mounted: Optional[Path] = None) -> None:
@@ -376,6 +399,11 @@ def resolve(folder: str, mapping: Dict[str, List[str]], library_slugs: set,
     f = folder.lower()
     for slug, names in mapping.items():
         if any(n.lower() == f for n in names):
+            # A mapping to a platform your RomM doesn't have gives way to a RomM platform with the folder's own
+            # name: RomM 5.5 made "mame", "fbneo", "naomi"... platforms of their own (older mappings sent them
+            # to "arcade").
+            if library_slugs and slug not in library_slugs and (f in library_slugs or f in library_fs_slugs):
+                break
             return slug, ("exact" if slug == f else "mapping")
     if f in library_slugs:
         return f, "exact"

@@ -154,7 +154,9 @@ RULES = {
     "Zeebo": "zeebo",
 }
 
-# platforms RomM has no slug for: the RomM platform whose metadata they should use (system.versions)
+# platforms RomM has no slug for: the RomM platform whose metadata they should use (system.versions). RomM 5.5
+# added naomi, naomi2, atomiswave, chihiro, triforce and lindbergh as platforms; those entries are only written
+# for a RomM that doesn't have them (_romm_has).
 VERSIONS = {"naomi": "arcade", "naomi2": "arcade", "atomiswave": "arcade", "chihiro": "arcade",
             "triforce": "arcade", "lindbergh": "arcade", "ringedge": "arcade", "ringedge2": "arcade",
             "ringwide": "arcade", "system246": "arcade", "system573": "arcade", "aleck64": "arcade"}
@@ -197,6 +199,19 @@ def check_action(action: str) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", low):
         raise ValueError("a RomM platform is a slug such as snes or psx (lowercase, no spaces)")
     return low
+
+
+# RomM 5.5 retired these arcade board platforms and moved their games to "arcade"
+RETIRED_ARCADE = ("cps1", "cps2", "cps3", "model1", "system16", "system32", "system-32")
+
+
+def _romm_has(slug: str) -> Optional[bool]:
+    """Does your RomM version have this platform? None when unknown (see src/platforms.py romm_has_platform)."""
+    try:
+        from .. import platforms as catalog
+        return catalog.romm_has_platform(slug)
+    except Exception:  # noqa: BLE001 - standalone use / no catalog yet
+        return None
 
 
 def _slugs() -> frozenset:
@@ -430,6 +445,11 @@ class Mapping:
         known = _slugs()
         custom = sorted({p["slug"] for p in self.platforms if p["slug"] not in known})
         unknown = [s for s in custom if s not in VERSIONS]
+        retired = sorted({p["slug"] for p in self.platforms if p["slug"] in RETIRED_ARCADE
+                          and _romm_has(p["slug"]) is False})
+        if retired:
+            w.append("Your RomM has no " + ", ".join(retired) + " platform any more (RomM 5.5 moved those games to "
+                     "Arcade) - choose Arcade for these folders.")
         if unknown:
             w.append("RomM has no platform called " + ", ".join(unknown) +
                      " - it will add them as custom platforms without metadata.")
@@ -487,7 +507,8 @@ class Mapping:
         if names:
             lines += ["exclude:", "  roms:", "    multi_file:", "      # subfolders that are not games",
                       "      names:"] + [f"        - {q(n)}" for n in names] + [""]
-        versions = {p["slug"]: VERSIONS[p["slug"]] for p in self.platforms if p["slug"] in VERSIONS}
+        versions = {p["slug"]: VERSIONS[p["slug"]] for p in self.platforms
+                    if p["slug"] in VERSIONS and not _romm_has(p["slug"])}
         if versions:
             lines += ["system:", "  versions:"] + [f"    {q(k)}: {q(v)}" for k, v in versions.items()] + [""]
         if self.opt.get("gamelist_metadata") or self.opt.get("gamelist_export"):

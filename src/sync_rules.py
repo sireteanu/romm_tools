@@ -12,6 +12,7 @@ class Decision:
     kind: Optional[str]      # None = nothing to do, "adopt" = record baseline only, else ACTION_KINDS
     auto: bool = False
     reason: str = ""
+    convert: Optional[str] = None   # RomM 5.5: download RomM's save converted for this emulator
 # endregion
 
 
