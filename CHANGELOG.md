@@ -9,6 +9,14 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-09
+
+### Fixed
+- **No more "choose Arcade" warning for CPS1-3, Model 1 and System 16/32 folders your RomM already has.** RomM 5.5
+  keeps those folders working and shows their games under Arcade by itself. Following the warning would have made
+  RomM treat the games as new ones in a new folder. The ROM folders page now warns only for a folder RomM doesn't
+  have yet.
+
 ## [2.2.0] - 2026-12-05
 
 Ready for RomM 5.5 (in beta now), and still works the same on RomM 5.4. Existing setups keep working: settings, data

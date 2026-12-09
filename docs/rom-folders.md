@@ -159,8 +159,9 @@ gets compose's long syntax; add `:ro` / `read_only: true` for read-only).
   games: never-read names, firmware, raw dumps, your excludes, platforms of their own) and
   `system.versions` for arcade boards your RomM has no platform for. RomM 5.5 has platforms of its
   own for Naomi, Naomi 2, Atomiswave, Chihiro, Triforce and Lindbergh, so those lines are only written
-  for older RomM versions; it also moved CPS1-3, Model 1 and System 16/32 into Arcade, and the page
-  warns when a folder still points at one of those.
+  for older RomM versions; it also moved CPS1-3, Model 1 and System 16/32 into Arcade. Folders your
+  RomM already had keep working as they are (RomM shows their games under Arcade), so leave them; the
+  page warns only when a new folder points at one of those platforms.
 
 Older versions made platform links next to the download folders: **Remove old platform links** (top
 right) appears while any are left and removes only those.
