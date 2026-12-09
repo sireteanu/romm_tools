@@ -439,3 +439,45 @@ def test_importing_the_old_romm_csv(env):
     saved = json.loads(env.read_config("romm-mapper.json"))["map"]
     assert saved["collection/amigacdtv"] == "commodore-cdtv" and "collection/snes" not in saved
     assert c.post("/api/romm/import", data="nonsense", content_type="text/csv").status_code == 400
+
+
+def test_retired_arcade_folder_warns_only_when_romm_does_not_have_it(env, monkeypatch):
+    """RomM 5.5 retired cps1 etc. but keeps the folders it already had (their games show under Arcade): no
+    warning for those - moving them to an "arcade" folder would make RomM add the games again."""
+    from src import platforms as pf
+    make_dirs(env.path("roms", "collection"), "cps1")
+    server, c, rom = collection(env)
+    catalog = {"platforms": {"arcade": "Arcade", "snes": "SNES"}, "aliases": {}}
+    monkeypatch.setattr(pf, "_catalog_cache", catalog)
+    d = c.put("/api/romm/map", json={"path": "collection/cps1", "action": "cps1"}).get_json()
+    assert any("no cps1 platform any more" in w for w in d["warnings"]), "a new folder RomM won't know"
+    catalog["server_folders"] = {"cps1": "arcade", "snes": "snes"}
+    d = c.put("/api/romm/map", json={"path": "collection/cps1", "action": "cps1"}).get_json()
+    assert not any("cps1" in w for w in d["warnings"]), "RomM already has the folder"
+    assert mounts(d)["cps1"] == os.path.join(rom, "cps1")
+
+
+def test_romm_library_folders_are_remembered_with_the_supported_list():
+    from src import platforms as pf
+
+    class FakeClient:
+        url = "http://romm"
+
+        def supported_platforms(self):
+            return [{"slug": "arcade", "name": "Arcade"}]
+
+        def list_platforms(self):
+            return [{"slug": "arcade", "fs_slug": "cps2"}, {"slug": "snes", "fs_slug": "snes"}]
+
+        def version(self):
+            return "5.5.2"
+
+    pf._catalog_cache = {"fetched_at": "2026-01-01T00:00:00+00:00", "platforms": {}, "aliases": {}}
+    pf._known_cache.clear()
+    try:
+        assert pf.romm_has_folder("cps2") is None, "unknown before RomM was read"
+        assert pf.refresh_from_server(FakeClient()) == 1
+        assert pf.romm_has_folder("cps2") is True and pf.romm_has_folder("cps3") is False
+    finally:
+        pf._catalog_cache = None
+        pf._known_cache.clear()

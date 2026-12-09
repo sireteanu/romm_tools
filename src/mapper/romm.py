@@ -214,6 +214,15 @@ def _romm_has(slug: str) -> Optional[bool]:
         return None
 
 
+def _romm_has_folder(slug: str) -> Optional[bool]:
+    """Is this folder already a platform in your RomM library? None when unknown (src/platforms.py)."""
+    try:
+        from .. import platforms as catalog
+        return catalog.romm_has_folder(slug)
+    except Exception:  # noqa: BLE001 - standalone use / no catalog yet
+        return None
+
+
 def _slugs() -> frozenset:
     """Every known RomM slug (built-in list + newer ones from RomM itself), see src/platforms.py."""
     try:
@@ -445,8 +454,9 @@ class Mapping:
         known = _slugs()
         custom = sorted({p["slug"] for p in self.platforms if p["slug"] not in known})
         unknown = [s for s in custom if s not in VERSIONS]
+        # RomM 5.5 keeps folders it already had (their games move to Arcade by themselves): warn only for new ones
         retired = sorted({p["slug"] for p in self.platforms if p["slug"] in RETIRED_ARCADE
-                          and _romm_has(p["slug"]) is False})
+                          and _romm_has(p["slug"]) is False and not _romm_has_folder(p["slug"])})
         if retired:
             w.append("Your RomM has no " + ", ".join(retired) + " platform any more (RomM 5.5 moved those games to "
                      "Arcade) - choose Arcade for these folders.")

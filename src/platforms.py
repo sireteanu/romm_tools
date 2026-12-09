@@ -122,7 +122,7 @@ def fetch_catalog(romm_version: Optional[str] = None) -> dict:
     with _lock:
         global _catalog_cache
         old = get_catalog()
-        for k in ("server_platforms", "server_version", "server_fetched_at"):   # keep what your RomM said
+        for k in ("server_platforms", "server_folders", "server_version", "server_fetched_at"):   # keep what your RomM said
             if old.get(k):
                 catalog[k] = old[k]
         catalog_file().write_text(json.dumps(catalog, indent=1))
@@ -159,9 +159,17 @@ def refresh_from_server(client) -> int:
              if isinstance(p, dict) and p.get("slug")}
     if not found:
         return 0
+    try:   # the folders your RomM library already has, {fs_slug: slug} (RomM 5.5 keeps retired arcade folders)
+        folders = {p["fs_slug"]: p.get("slug") or p["fs_slug"] for p in client.list_platforms()
+                   if isinstance(p, dict) and p.get("fs_slug")}
+    except Exception as e:  # noqa: BLE001 - the supported list is still useful without it
+        logger.debug(f"RomM's library platforms unavailable: {e}")
+        folders = None
     with _lock:
         cat = dict(get_catalog())
         cat.update(server_platforms=found, server_version=client.version(), server_fetched_at=utcnow_iso())
+        if folders is not None:
+            cat["server_folders"] = folders
         try:
             catalog_file().write_text(json.dumps(cat, indent=1))
         except OSError as e:
@@ -202,6 +210,13 @@ def romm_has_platform(slug: str) -> Optional[bool]:
         if cat.get(key):
             return slug in cat[key]
     return None
+
+
+def romm_has_folder(fs_slug: str) -> Optional[bool]:
+    """Is this folder already a platform in the user's RomM library? RomM 5.5 keeps the folders of platforms it
+    retired (cps1 -> Arcade): those still work as they are. None when the library wasn't read."""
+    folders = get_catalog().get("server_folders")
+    return None if folders is None else fs_slug in folders
 
 
 def known_slugs() -> frozenset:
