@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.7] - 2026-12-21
+
+### Removed
+- **Import -custom folders** is gone from Frontend links. It was a one-time move from hand-made `<system>-custom`
+  folders to custom sets; sets made with it keep working, and **+ Set** / **Edit games** are unchanged.
+
 ## [2.2.6] - 2026-12-21
 
 ### Improved

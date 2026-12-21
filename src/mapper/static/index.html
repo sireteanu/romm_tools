@@ -401,7 +401,6 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
   <button id="btnSources" title="Which folders the grid reads, and how deep">Source folders</button>
   <button id="btnRemoveMissing" hidden class="danger">Remove missing rows</button>
   <button id="btnAddFolder">+ Folder</button>
-  <button id="btnImportCustom" title="Turn &lt;system&gt;-custom folders into custom sets">Import -custom folders</button>
   <button id="btnAddFe">+ Frontend</button>
 </div>
 <div class="empty-fe" id="emptyFe" hidden>
@@ -493,18 +492,6 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
   <div class="bar"><span id="setCount" class="hint"></span><span style="flex:1"></span>
     <button type="button" class="danger" id="setDel">Remove set</button>
     <button type="button" id="setCancel">Cancel</button><button type="button" class="primary" id="setSave">Save set</button></div>
-</dialog>
-
-<dialog id="impDlg" class="setdlg">
-  <h3 style="margin-top:0">Import -custom folders as custom sets</h3>
-  <p class="hint" style="margin:0">Each <code>&lt;system&gt;-custom</code> folder becomes a custom set of <code>&lt;system&gt;</code> with the games
-    found in the full folder, and takes over the -custom row's names. The -custom row stays, unmapped, and the folders on disk aren't
-    touched - delete them yourself once the new sets look right. Games are matched by name first, then by title (ignoring file type, region,
-    “The” and punctuation); likely matches with extra words are listed for you to check. Games with no match can be left out of the
-    set - they stay in the -custom folder.</p>
-  <div class="glist" id="impList"></div>
-  <div class="bar"><span id="impNote" class="hint"></span><span style="flex:1"></span>
-    <button type="button" id="impCancel">Close</button><button type="button" class="primary" id="impGo">Import selected</button></div>
 </dialog>
 
 <dialog id="outDialog">
@@ -719,7 +706,7 @@ function renderGrid() {
     const label = isSet ? `↳ custom set · ${(r.games || []).length} game entr${(r.games || []).length === 1 ? "y" : "ies"}` : esc(r.folder);
     const setBtn = r.status === "missing" || r.status === "new" ? "" : isSet
       ? `<button class="setbtn" data-set="${esc(r.folder.slice(0, -4))}" title="Pick the games in this set">Edit games</button>`
-      : hasSet || /-custom$/i.test(r.folder) ? "" : `<button class="setbtn" data-set="${esc(r.folder)}" title="Make a smaller copy of this folder with the games you pick">+ Set</button>`;
+      : hasSet ? "" : `<button class="setbtn" data-set="${esc(r.folder)}" title="Make a smaller copy of this folder with the games you pick">+ Set</button>`;
     body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}">${label}</span>` +
       (r.status !== "mapped" ? `<span class="badge ${r.status}">${STATUS_LABEL[r.status]}</span>` : "") + setBtn + `</td>`;
     fes.forEach((f, fi) => {
@@ -909,50 +896,6 @@ $("setDel").onclick = async () => {
   if (!confirm(`Remove the custom set of ${setState.folder}? Its links go at the next resync; your games aren't touched.`)) return;
   try { await api("DELETE", "api/set?folder=" + encodeURIComponent(setState.folder)); $("setDlg").close(); toast("Custom set removed."); await load(); }
   catch (e) { alert(e.message); }
-};
-
-let impRows = [];
-$("btnImportCustom").onclick = async () => {
-  if (needsSaved()) return;
-  let d;
-  try { d = await api("GET", "api/sets/import-custom"); } catch (e) { return alert(e.message); }
-  impRows = d.systems;
-  $("impList").innerHTML = impRows.length ? impRows.map((c, i) => {
-    const sample = (xs) => esc(xs.slice(0, 8).join(", ")) + (xs.length > 8 ? ` and ${xs.length - 8} more` : "");
-    const parts = [`${c.picked} game entr${c.picked === 1 ? "y" : "ies"} found`];
-    if (c.fuzzy.length) parts.push(`<span title="${esc(c.fuzzy.map(x => x.custom + "  →  " + x.match).join("\n"))}">${c.fuzzy.length} matched by title</span>`);
-    if (c.ignored.length) parts.push(`<span class="hint" title="${esc(c.ignored.join("\n"))}">${c.ignored.length} non-game file(s) ignored</span>`);
-    if (c.different_size.length) parts.push(`<span class="warn" title="${esc(c.different_size.join("\n"))}">${c.different_size.length} differ in size (the full folder's copy is used)</span>`);
-    const review = c.review.length ? `<div style="margin:4px 0 0 26px"><b>Check these matches</b> (untick a wrong one):` +
-      c.review.map((x, j) => `<div><label style="border:0;padding:1px 0"><input type="checkbox" data-rev="${i}:${j}" checked> <span>${esc(x.custom)} <span class="hint">→</span> ${esc(x.match)}</span></label></div>`).join("") + `</div>` : "";
-    const none = c.only_custom.length ? `<div style="margin:4px 0 0 26px"><span class="bad">No match for ${c.only_custom.length}:</span> ${sample(c.only_custom)}` +
-      `<br><label style="border:0;padding:1px 0"><input type="checkbox" data-leave="${i}"> Leave these out of the set (they stay in ${esc(c.custom)})</label></div>` : "";
-    const blocked = c.has_set ? `<br><span class="bad">already has a custom set</span>` : "";
-    return `<div style="border-bottom:1px dashed var(--border);padding:6px 0"><label style="border:0"><input type="checkbox" data-imp="${i}" ${c.has_set ? "disabled" : "checked"}> ` +
-      `<span><b>${esc(c.folder)}</b> ← ${esc(c.custom)} · ${parts.join(" · ")}${blocked}</span></label>${review}${none}</div>`;
-  }).join("") : `<div class="hint">No &lt;system&gt;-custom folders found next to a full folder.</div>`;
-  $("impNote").textContent = "A system with unmatched games is imported only when you tick “Leave these out”.";
-  $("impGo").disabled = !impRows.some(c => !c.has_set);
-  $("impDlg").showModal();
-};
-$("impCancel").onclick = () => $("impDlg").close();
-$("impGo").onclick = async () => {
-  const picked = [...document.querySelectorAll("#impList input[data-imp]:checked")].map(x => impRows[+x.dataset.imp]);
-  if (!picked.length) return;
-  const accept = {}, leave_out = [];
-  picked.forEach(c => {
-    const i = impRows.indexOf(c);
-    accept[c.folder] = c.review.filter((x, j) => document.querySelector(`#impList input[data-rev="${i}:${j}"]`)?.checked).map(x => x.custom);
-    if (document.querySelector(`#impList input[data-leave="${i}"]`)?.checked) leave_out.push(c.folder);
-  });
-  try {
-    const r = await api("POST", "api/sets/import-custom", { folders: picked.map(c => c.folder), accept, leave_out });
-    $("impDlg").close();
-    alert(`Imported ${r.imported.length} custom set(s).` +
-      (r.skipped.length ? `\n\nSkipped:\n• ` + r.skipped.map(x => `${x.folder}: ${x.reason}`).join("\n• ") : "") +
-      `\n\nCheck them, then Resync.`);
-    await load();
-  } catch (e) { alert(e.message); }
 };
 
 // ------------------------------------------------------------- actions
