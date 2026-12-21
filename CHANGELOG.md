@@ -9,6 +9,14 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.8] - 2026-12-21
+
+### New
+- **Space: how much each place needs, and whether it fits.** The new **Space** button on Frontend links adds up the
+  folders mapped into each place (`SDCARD`, `DRIVE`...) per frontend, with custom sets counted by their picked games
+  only. Type a place's size to see what's left or how much it's over, and each row shows its own size in the grid. It
+  reads the library only when you click **Calculate sizes**, so it doesn't wake the disks by itself.
+
 ## [2.2.7] - 2026-12-21
 
 ### Removed

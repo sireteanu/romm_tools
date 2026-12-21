@@ -108,6 +108,8 @@ def load_state():
     data["settings"] = {**DEFAULT_SETTINGS, **convert_schedule(dict(data.get("settings", {})))}
     data.setdefault("last_scan", None)
     data.setdefault("last_sync", None)
+    data.setdefault("sizes", None)          # last space calculation: {"at", "seconds", "rows": {key: bytes}}
+    data.setdefault("capacities", {})       # space calculator: {"<frontend>/<folder>": GB}
     return data
 
 
@@ -901,6 +903,113 @@ def api_set_delete(folder: str = ""):
         version = write_mapping(m)
     log(f"Custom set of {sets.base_of(skey)} removed (its links go at the next resync)")
     return jsonify({"ok": True, "version": version})
+
+
+# ---------------------------------------------------------------- space
+
+sizes_lock = threading.Lock()
+sizes_progress = {"done": 0, "total": 0, "current": ""}
+
+
+def folder_bytes(path, skip_top=("media",)):
+    """Bytes in a folder and everything below it, not following links; the folder's own media/
+    (copied by its own job, or skipped with /XD media) isn't counted."""
+    total = 0
+    stack = [(path, True)]
+    while stack:
+        d, top = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_symlink():
+                            continue
+                        if e.is_dir():
+                            if not (top and e.name.lower() in skip_top):
+                                stack.append((e.path, False))
+                        else:
+                            total += e.stat().st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
+def entry_bytes(path):
+    try:
+        if os.path.islink(path):
+            return 0
+        if os.path.isdir(path):
+            return folder_bytes(path, skip_top=())
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def run_sizes():
+    """Size of every mapped row (a custom set counts only its picked games). Reads the whole
+    library, so it runs only when asked; the answer is kept in the state file."""
+    started = time.time()
+    with csv_lock:
+        m = parse_mapping(read_raw())
+    sources = get_sources()
+    rows = [r for r in m["rows"] if any((v or "").strip() for v in r["values"])]
+    sizes_progress.update(done=0, total=len(rows), current="")
+    out = {}
+    for r in rows:
+        key = full_key(r["folder"], sources)
+        sizes_progress["current"] = key
+        path = key_path(key, sources)
+        if path and os.path.isdir(path):
+            if sets.is_set(key):
+                out[key] = sum(entry_bytes(os.path.join(path, *g.split("/"))) for g in r.get("games") or [])
+            else:
+                out[key] = folder_bytes(path)
+        sizes_progress["done"] += 1
+    result = {"at": now_iso(), "seconds": round(time.time() - started, 1), "rows": out}
+    update_state(sizes=result)
+    log(f"Space calculated for {len(out)} folders in {result['seconds']}s")
+    return result
+
+
+@app.post("/api/sizes")
+def api_sizes_start():
+    if not sizes_lock.acquire(blocking=False):
+        return jsonify({"error": "Already calculating."}, 409)
+
+    def worker():
+        try:
+            run_sizes()
+        except Exception as e:  # noqa: BLE001
+            log(f"Space calculation failed: {e}")
+        finally:
+            sizes_lock.release()
+
+    threading.Thread(target=worker, daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/sizes")
+def api_sizes():
+    st = load_state()
+    return jsonify({"running": sizes_lock.locked(), "progress": dict(sizes_progress),
+                    "sizes": st.get("sizes"), "capacities": st.get("capacities") or {}})
+
+
+@app.put("/api/capacities")
+def api_capacities(body: Any = Body(None)):
+    """Space calculator: how big each place is, {"<frontend>/<folder>": GB}; blank removes one."""
+    caps = {}
+    for k, v in (body or {}).items():
+        try:
+            gb = float(v)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(k, str) and 0 < len(k) <= 200 and gb > 0:
+            caps[k] = gb
+    update_state(capacities=caps)
+    return jsonify({"ok": True, "capacities": caps})
 
 
 @app.post("/api/scan")

@@ -401,6 +401,7 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
   <button id="btnSources" title="Which folders the grid reads, and how deep">Source folders</button>
   <button id="btnRemoveMissing" hidden class="danger">Remove missing rows</button>
   <button id="btnAddFolder">+ Folder</button>
+  <button id="btnSpace" title="How much each frontend folder needs, and whether it fits">Space</button>
   <button id="btnAddFe">+ Frontend</button>
 </div>
 <div class="empty-fe" id="emptyFe" hidden>
@@ -492,6 +493,18 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
   <div class="bar"><span id="setCount" class="hint"></span><span style="flex:1"></span>
     <button type="button" class="danger" id="setDel">Remove set</button>
     <button type="button" id="setCancel">Cancel</button><button type="button" class="primary" id="setSave">Save set</button></div>
+</dialog>
+
+<dialog id="spaceDlg" class="setdlg">
+  <h3 style="margin-top:0">Space</h3>
+  <p class="hint" style="margin:0">What each place needs: the folders mapped into it, added up per frontend and per first part of the name
+    (<code>SDCARD/snes</code> counts toward <code>SDCARD</code>). A custom set counts only its picked games; media folders aren't counted.
+    Type a place's size to see what's left. Calculating reads the whole library, so it only runs when you click it.</p>
+  <div class="bar" style="margin-top:8px"><button type="button" class="primary" id="spaceCalc">Calculate sizes</button>
+    <span id="spaceInfo" class="hint"></span></div>
+  <div class="glist" id="spaceList" style="padding:0"></div>
+  <div class="bar"><span class="hint">Sizes in GB (1 GB = 1,000,000,000 bytes, as drives are sold).</span><span style="flex:1"></span>
+    <button type="button" id="spaceClose">Close</button></div>
 </dialog>
 
 <dialog id="outDialog">
@@ -707,7 +720,8 @@ function renderGrid() {
     const setBtn = r.status === "missing" || r.status === "new" ? "" : isSet
       ? `<button class="setbtn" data-set="${esc(r.folder.slice(0, -4))}" title="Pick the games in this set">Edit games</button>`
       : hasSet ? "" : `<button class="setbtn" data-set="${esc(r.folder)}" title="Make a smaller copy of this folder with the games you pick">+ Set</button>`;
-    body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}">${label}</span>` +
+    const sz = space.rows && space.rows[r.folder] != null ? `<span class="hint" style="margin-left:6px">${fmtGB(space.rows[r.folder])}</span>` : "";
+    body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}">${label}</span>${sz}` +
       (r.status !== "mapped" ? `<span class="badge ${r.status}">${STATUS_LABEL[r.status]}</span>` : "") + setBtn + `</td>`;
     fes.forEach((f, fi) => {
       body += `<td><input type="text" data-ri="${ri}" data-fi="${fi}" value="${esc(r.values[fi])}" placeholder="—"></td>`;
@@ -830,6 +844,74 @@ $("btnRemoveMissing").onclick = () => {
   if (!confirm(`Remove ${n} row(s) whose folder no longer exists on disk?`)) return;
   model.rows = model.rows.filter(r => r.status !== "missing"); setDirty(true); renderGrid();
 };
+
+// ------------------------------------------------------------- space
+
+var space = { rows: null, at: null, caps: {} };   // var: the grid may draw before this line runs
+const fmtGB = (b) => b >= 1e9 ? (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(0) + " MB" : b ? "<1 MB" : "0";
+async function loadSpace() {
+  const d = await api("GET", "api/sizes").catch(() => null);
+  if (!d) return null;
+  space = { rows: d.sizes ? d.sizes.rows : null, at: d.sizes ? d.sizes.at : null, seconds: d.sizes?.seconds, caps: d.capacities || {} };
+  return d;
+}
+function spaceTotals() {
+  const out = {};      // "frontend/place" -> {fe, place, bytes, n, unknown}
+  model.frontends.forEach((f, i) => {
+    const seen = new Set();
+    model.rows.forEach(r => {
+      const v = (r.values[i] || "").trim(); if (!v || seen.has(v.toLowerCase())) return;
+      seen.add(v.toLowerCase());
+      const place = v.includes("/") ? v.split("/")[0] : "(top level)";
+      const k = f.name + "/" + place;
+      const t = out[k] ??= { fe: f.name, place, bytes: 0, n: 0, unknown: 0 };
+      const b = space.rows ? space.rows[r.folder] : null;
+      t.n++; if (b == null) t.unknown++; else t.bytes += b;
+    });
+  });
+  return Object.values(out);
+}
+function drawSpace() {
+  const ts = spaceTotals();
+  if (!space.rows) { $("spaceList").innerHTML = `<div class="hint" style="padding:10px">Not calculated yet.</div>`; return; }
+  let h = `<div class="wrap"><table><thead><tr><th>Frontend</th><th>Place</th><th>Systems</th><th style="text-align:right">Needs</th><th>Size (GB)</th><th style="text-align:right">Left</th></tr></thead><tbody>`;
+  let lastFe = null;
+  for (const t of ts) {
+    const k = t.fe + "/" + t.place, cap = space.caps[k];
+    const left = cap ? cap * 1e9 - t.bytes : null;
+    const feTotal = ts.filter(x => x.fe === t.fe).reduce((a, x) => a + x.bytes, 0);
+    h += `<tr><th>${t.fe !== lastFe ? `${esc(t.fe)}<div class="hint">${fmtGB(feTotal)} in all</div>` : ""}</th><td>${esc(t.place)}</td>` +
+      `<td>${t.n}${t.unknown ? ` <span class="hint" title="Folders without a size yet (calculate again)">(${t.unknown} ?)</span>` : ""}</td>` +
+      `<td style="text-align:right"><b>${fmtGB(t.bytes)}</b></td>` +
+      `<td><input type="number" min="0" step="1" data-cap="${esc(k)}" value="${cap ?? ""}" placeholder="—" style="width:90px"></td>` +
+      `<td style="text-align:right">${left == null ? "" : left >= 0 ? `<span class="ok">${fmtGB(left)} free</span>` : `<span class="bad">${fmtGB(-left)} over</span>`}</td></tr>`;
+    lastFe = t.fe;
+  }
+  h += `</tbody></table></div>`;
+  $("spaceList").innerHTML = ts.length ? h : `<div class="hint" style="padding:10px">Nothing is mapped yet.</div>`;
+}
+function spaceInfo(d) {
+  $("spaceInfo").textContent = d?.running ? `Calculating… ${d.progress.done} of ${d.progress.total} folders` :
+    space.at ? `Calculated ${ago(space.at)} (took ${space.seconds}s). Changes since then aren't counted until you calculate again.` : "";
+  $("spaceCalc").disabled = !!d?.running;
+}
+$("btnSpace").onclick = async () => { const d = await loadSpace(); spaceInfo(d); drawSpace(); $("spaceDlg").showModal(); };
+$("spaceClose").onclick = () => $("spaceDlg").close();
+$("spaceCalc").onclick = async () => {
+  try { await api("POST", "api/sizes"); } catch (e) { return alert(e.message); }
+  const poll = setInterval(async () => {
+    const d = await loadSpace(); spaceInfo(d);
+    if (d && !d.running) { clearInterval(poll); drawSpace(); renderGrid(); }
+  }, 1500);
+};
+$("spaceList").addEventListener("change", async (e) => {
+  const k = e.target.dataset.cap; if (k === undefined) return;
+  const v = parseFloat(e.target.value);
+  if (v > 0) space.caps[k] = v; else delete space.caps[k];
+  await api("PUT", "api/capacities", space.caps).catch(err => alert(err.message));
+  drawSpace();
+});
+loadSpace().then(() => { if (space.rows && model) renderGrid(); });
 
 // ------------------------------------------------------------- custom sets
 

@@ -137,6 +137,16 @@ picks; **Remove set** in that dialog removes the row (its folder goes at the nex
 stored as the names of files and folders directly inside the ROM folder, so a game that disappears
 from the folder simply drops out of the set.
 
+### Space
+
+**Space** (next to *+ Folder*) adds up what each place needs: the folders mapped into it, per frontend
+and per first part of the name (`SDCARD/snes` counts toward `SDCARD`, a name without `/` toward *top
+level*). A custom set counts only its picked games; a folder's own `media/` isn't counted (it's copied
+by its own job). Type a place's size in GB to see how much is left or how much it's over. **Calculate
+sizes** reads every mapped folder, so it runs only when you click it (the disks wake up); the answer
+and the sizes you typed are kept in `rom-mapper-state.json` (`sizes`, `capacities`), and each row
+shows its size in the grid. Changes made since aren't counted until you calculate again.
+
 ---
 
 ## RomM
@@ -263,7 +273,7 @@ All in the app data folder (`/data` in Docker; `CONFIG_DIR` points it elsewhere,
 |---|---|
 | `rom-mapper-mapping.json` | The mapping: frontends (name, media toggle, media location) and rows (folder, one name per frontend; a custom set's row is `<folder>#set` with its picks in `games`) |
 | `rom-mapper-mapping.json.bak` | The previous version, written on every save |
-| `rom-mapper-state.json` | Source folders, schedule settings (`scan_every` / `scan_unit`, `sync_every` / `sync_unit`; units `minutes`, `hours`, `days`), last scan and last resync |
+| `rom-mapper-state.json` | Source folders, the last space calculation and the place sizes you typed (`sizes`, `capacities`), schedule settings (`scan_every` / `scan_unit`, `sync_every` / `sync_unit`; units `minutes`, `hours`, `days`), last scan and last resync |
 | `game-names.json` | Game names: extra gamelist folders (`folders`), games you keep RomM's name for (`ignored`: RomM id -> the gamelist name at the time), the last 20 batches of renames for Undo (`history`) |
 | `romm-mapper.json` | RomM: download folders (`sources`), levels per folder (`depths`, only those not set to all), folder names never read (`skip_names`; missing = `["media"]`), your choices (`map`, by `<download folder>/<path>`: a slug, `exclude`, ...; 1.0.9's `cat:<slug>` reads as the slug). Settings of the platform-links versions (`links_dir`, `keep_links`, `romm_folder`, `layout`, `variants`, `mode`) are ignored |
 

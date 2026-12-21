@@ -146,3 +146,23 @@ def test_games_inside_plus_folders_are_picked_one_by_one(env):
     assert os.listdir(best) == ["Blade Runner (CD Windows).squashfs"]
     text = open(os.path.join(env.dest, "retrobat", "DRIVE", "scummvm", "gamelist.xml")).read()
     assert "Blade Runner" in text and "Putt-Putt" not in text
+
+
+def test_space_counts_folders_without_media_and_sets_by_their_picks(env):
+    gc = gc_folder(env)
+    with open(os.path.join(gc, "Big.rvz"), "w") as f:
+        f.write("x" * 1000)
+    server, c = env.start()
+    c.put("/api/set", json={"folder": "roms/gamecube", "games": ["Big.rvz"]})
+    save(c, {"roms/gamecube": ["NETWORK/gamecube"], "roms/gamecube#set": ["SDCARD/gamecube"]},
+         frontends=[fe("retrobat")])
+    res = server.run_sizes()
+    rows = res["rows"]
+    full = sum(os.path.getsize(os.path.join(gc, n)) for n in os.listdir(gc) if os.path.isfile(os.path.join(gc, n)))
+    assert rows["roms/gamecube"] == full                     # media/ isn't counted
+    assert rows["roms/gamecube#set"] == 1000
+    d = c.get("/api/sizes").get_json()
+    assert d["sizes"]["rows"] == rows and d["running"] is False
+    r = c.put("/api/capacities", json={"retrobat/SDCARD": "512", "retrobat/NETWORK": "", "x": "-1"}).get_json()
+    assert r["capacities"] == {"retrobat/SDCARD": 512.0}
+    assert c.get("/api/sizes").get_json()["capacities"] == {"retrobat/SDCARD": 512.0}
