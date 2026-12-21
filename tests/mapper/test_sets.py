@@ -154,6 +154,7 @@ def test_fuzzy_matching_of_custom_games(tmp_path):
     assert m("Soul Calibur II (USA).rvz", full) == ("auto", full[4])                        # spacing
     assert m("Incredibles, The (USA).rvz", full) == ("review", full[1])                      # extra words
     assert m("Hexen (USA).chd", full) == ("review", full[5])
+    assert m("Hexen - Beyond Heretic - Deathkings Edition (USA).chd", full) == ("review", full[5])   # words it lacks
     assert m("Super Game 3 (USA).rvz", full) == ("none", None)                               # a sequel isn't a match
     assert m("Super Game 2 (Japan).rvz", full) == ("auto", full[3])
 
