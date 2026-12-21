@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.4] - 2026-12-21
+
+### Fixed
+- **Import -custom folders opens quickly on big folders.** Matching games by title compared every game with every
+  other one, which took minutes for a folder with tens of thousands of games. It now takes a second or two.
+
 ## [2.2.3] - 2026-12-21
 
 ### Improved
