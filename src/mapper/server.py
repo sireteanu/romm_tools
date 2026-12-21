@@ -252,7 +252,7 @@ def validate_mapping(m):
         f["media_location"] = (f.get("media_location") or "").strip()
         if not name:
             errors.append("A frontend column has no name.")
-        elif err := bad_path_part(name, allow_slash=False):
+        elif err := bad_path_part(name, allow_slash=True):   # "retrobat/sdcard": a folder inside a folder
             errors.append(f"Frontend '{name}' {err}.")
         if name in seen:
             errors.append(f"Frontend '{name}' appears twice.")

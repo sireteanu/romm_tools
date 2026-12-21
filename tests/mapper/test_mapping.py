@@ -140,7 +140,8 @@ def test_saving_over_a_newer_mapping_needs_force(env):
 def test_invalid_names_are_rejected(env):
     server, c = env.start()
     for rows, frontends in (({"roms/a": ["x,y"]}, [fe("rgs")]), ({"roms/a": ["../x"]}, [fe("rgs")]),
-                            ({"roms/a": ["x"]}, [fe("a/b")]), ({"roms/a": ["x"]}, [fe("rgs"), fe("rgs")])):
+                            ({"roms/a": ["x"]}, [fe("a/../b")]), ({"roms/a": ["x"]}, [fe("/a")]),
+                            ({"roms/a": ["x"]}, [fe("rgs"), fe("rgs")])):
         r = save(c, rows, frontends=frontends)
         assert r.status_code == 400, rows
 
@@ -254,3 +255,17 @@ def test_a_name_inside_another_rows_name_becomes_a_subfolder(env):
     save(c, {"roms/pcengine": ["TurboGrafx-16"]}, frontends=[fe("zyperos")])
     server.run_sync("t2")
     assert os.readlink(tg) == os.path.join(env.roms, "pcengine")
+
+
+def test_frontends_can_be_folders_inside_one_folder(env):
+    make_dirs(env.roms, "snes", "gba")
+    os.makedirs(os.path.join(env.roms, "snes", "media"))
+    server, c = env.start()
+    sd = {"name": "retrobat/sdcard", "media_toggle": "1", "media_location": "/retrobat/media"}
+    usb = {"name": "retrobat/usb", "media_toggle": "1", "media_location": "/retrobat/media"}
+    save(c, {"roms/snes": ["snes", ""], "roms/gba": ["", "gba"]}, frontends=[sd, usb])
+    server.run_sync("t")
+    rb = os.path.join(env.dest, "retrobat")
+    assert os.readlink(os.path.join(rb, "sdcard", "snes")) == os.path.join(env.roms, "snes")
+    assert os.readlink(os.path.join(rb, "usb", "gba")) == os.path.join(env.roms, "gba")
+    assert os.readlink(os.path.join(rb, "media", "snes", "media")) == os.path.join(env.roms, "snes", "media")

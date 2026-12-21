@@ -858,7 +858,7 @@ $("btnAddFolder").onclick = () => {
 };
 $("btnAddFe2").onclick = () => $("btnAddFe").click();
 $("btnAddFe").onclick = () => {
-  const name = prompt("New frontend name (becomes a folder under the mapping folder):");
+  const name = prompt("New frontend name (becomes a folder under the mapping folder; use / for a folder inside a folder, e.g. retrobat/sdcard):");
   if (!name || !name.trim()) return;
   if (model.frontends.some(f => f.name === name.trim())) return toast("That frontend already exists.");
   model.frontends.push({ name: name.trim(), media_toggle: "0", media_location: "" });
