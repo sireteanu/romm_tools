@@ -926,7 +926,7 @@ def api_import_custom_preview():
     sources = get_sources()
     with csv_lock:
         m = parse_mapping(read_raw())
-    return jsonify({"systems": [{k: v for k, v in c.items() if k != "values"} | {"picked": len(c["picked"])}
+    return jsonify({"systems": [{k: v for k, v in c.items() if k not in ("values", "group_of")} | {"picked": len(c["picked"])}
                                 for c in custom_candidates(m, sources)]})
 
 
@@ -934,8 +934,14 @@ def api_import_custom_preview():
 def api_import_custom(body: Any = Body(None)):
     """Turn the chosen <system>-custom rows into custom sets of <system>: the set gets the games
     found in the full folder and the -custom row's names; the -custom row keeps its place, unmapped.
-    Nothing on disk changes until the resync, and the -custom folders are never deleted."""
-    wanted = set((body or {}).get("folders") or [])
+    Nothing on disk changes until the resync, and the -custom folders are never deleted.
+
+    body: {"folders": [...], "accept": {folder: [custom names whose suggested match is accepted]},
+           "leave_out": [folders whose unmatched games may be left out of the set]}"""
+    body = body or {}
+    wanted = set(body.get("folders") or [])
+    accept = {k: set(v or []) for k, v in (body.get("accept") or {}).items()}
+    leave_out = set(body.get("leave_out") or [])
     sources = get_sources()
     done, skipped = [], []
     with csv_lock:
@@ -945,9 +951,16 @@ def api_import_custom(body: Any = Body(None)):
         for c in custom_candidates(m, sources):
             if c["folder"] not in wanted:
                 continue
-            if c["only_custom"]:
-                skipped.append({"folder": c["folder"], "reason": f"{len(c['only_custom'])} game(s) are only in {c['custom']}"})
+            ok = accept.get(c["folder"], set())
+            unmatched = c["only_custom"] + [x["custom"] for x in c["review"] if x["custom"] not in ok]
+            if unmatched and c["folder"] not in leave_out:
+                skipped.append({"folder": c["folder"], "reason": f"{len(unmatched)} game(s) are only in {c['custom']}"})
                 continue
+            for x in c["review"]:
+                if x["custom"] in ok:
+                    for e in c["group_of"].get(x["match"], [x["match"]]):
+                        if e not in c["picked"]:
+                            c["picked"].append(e)
             if c["has_set"]:
                 skipped.append({"folder": c["folder"], "reason": "already has a custom set"})
                 continue
@@ -959,7 +972,8 @@ def api_import_custom(body: Any = Body(None)):
             for r in m["rows"]:
                 if r["folder"] == c["custom"]:
                     r["values"] = [""] * len(m["frontends"])
-            done.append({"folder": c["folder"], "games": len(c["picked"]), "different_size": c["different_size"]})
+            done.append({"folder": c["folder"], "games": len(c["picked"]), "different_size": c["different_size"],
+                         "left_out": unmatched})
         version = write_mapping(m) if done else version_of(read_raw())
     if done:
         log(f"Imported {len(done)} -custom folder(s) as custom sets: " + ", ".join(d["folder"] for d in done))

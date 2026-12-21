@@ -9,6 +9,15 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.3] - 2026-12-21
+
+### Improved
+- **Import -custom folders matches more games.** A game in a `-custom` folder without an exact twin in the full folder
+  is now matched by its title, whatever its file type, region or punctuation. Likely matches (an edition, a subtitle)
+  are listed for you to tick or untick, and games with no match can be left out of the set instead of blocking the
+  whole system. A match takes the whole game, all discs included, and covers or notes in the `-custom` folder are
+  ignored.
+
 ## [2.2.2] - 2026-12-21
 
 ### New
