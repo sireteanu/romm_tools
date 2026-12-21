@@ -9,6 +9,18 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-21
+
+### New
+- **Custom sets: a smaller copy of a system without storing games twice.** On Frontend links, click **+ Set** next to a
+  folder and pick the games (discs of one game are picked together). The set is its own row under the folder, so it can
+  have the same name as the full folder somewhere else - for example all of GameCube in `NETWORK/gamecube` and a few
+  games in `SDCARD/gamecube`. A resync builds it as a folder of links to the picked games, with a link to `media/` and a
+  `gamelist.xml` that lists only those games.
+- **Import -custom folders.** Turns `<system>-custom` folders into custom sets of `<system>`, with the games found in the
+  full folder and the `-custom` row's names. Systems with games that exist only in the `-custom` folder are listed and
+  left alone, and no folder on disk is deleted.
+
 ## [2.2.1] - 2026-12-09
 
 ### Fixed

@@ -123,3 +123,19 @@ def test_an_old_rom_mapping_csv_is_ignored(env):
     assert "rom-mapper-mapping.json" not in os.listdir(env.config)
     assert env.read_config("Rom_Mapping.csv") == old
     assert c.post("/api/import", data=old, content_type="text/csv").status_code in (404, 405)
+
+
+def test_a_mapping_from_before_custom_sets_still_links_its_custom_folders(env):
+    """2.2.1 and older had no custom sets: a <system>-custom row keeps working as a plain folder link,
+    and the rows gain no "games" until a set is made."""
+    make_dirs(env.roms, "gamecube", "gamecube-custom")
+    env.write_config("rom-mapper-mapping.json", json.dumps(
+        {"frontends": [{"name": "retrobat", "media_toggle": "0", "media_location": ""}],
+         "rows": [{"folder": "roms/gamecube", "values": ["NETWORK/gamecube"]},
+                  {"folder": "roms/gamecube-custom", "values": ["SDCARD/gamecube"]}]}))
+    server, c = env.start()
+    assert all("games" not in r for r in state(c)["rows"])
+    server.run_sync("t")
+    assert env.link("retrobat", "SDCARD", "gamecube") == os.path.join(env.roms, "gamecube-custom")
+    saved = json.loads(env.read_config("rom-mapper-mapping.json"))
+    assert all("games" not in r for r in saved["rows"])

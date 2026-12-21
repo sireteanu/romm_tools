@@ -73,7 +73,7 @@ Use both, or either one on its own. Made for Unraid; runs on any Linux Docker ho
 
 | Area | What it does |
 |---|---|
-| Frontend links | A grid with one row per folder in your source folders and one column per frontend. Type the name a frontend should see; **Resync** makes `<mapping folder>/<frontend>/<name>` links, optionally with each system's `media/` folder. |
+| Frontend links | A grid with one row per folder in your source folders and one column per frontend. Type the name a frontend should see; **Resync** makes `<mapping folder>/<frontend>/<name>` links, optionally with each system's `media/` folder. **Custom sets**: a smaller copy of a system with the games you pick (e.g. a few on the SD card, all on the network), made of links, with its own `gamelist.xml`. |
 | Status, schedule | Rows marked *New*, *Unmapped*, *Missing*; duplicate names highlighted. Scans and resyncs on their own schedule; a resync changes only what differs. |
 | RomM library | Pick the RomM platform for any of your download folders (nested too); get the **volume lines** for RomM's compose file (each folder mounted as `roms/<platform>`) and a `config.yml` with categories for platforms with subfolders. One-time import of an old RomM mapping CSV. |
 | Game names | RomM's name for each game next to the `<name>` in your frontends' `gamelist.xml` (also gamelists in subfolders). Where they differ: give RomM the gamelist's name, type your own, or keep RomM's - one game or many at once, with **Undo**. Only the name shown in RomM changes. Or let RomM read the gamelists itself, and write them back (`config.yml` options, *Let RomM write gamelist.xml*). |
