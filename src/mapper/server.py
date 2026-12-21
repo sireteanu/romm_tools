@@ -257,7 +257,10 @@ def validate_mapping(m):
         if name in seen:
             errors.append(f"Frontend '{name}' appears twice.")
         seen.add(name)
-        if f["media_location"] and (err := bad_path_part(f["media_location"], allow_slash=True)):
+        loc = f["media_location"]
+        if loc.startswith("/") and not loc.startswith("//") and len(loc) > 1:
+            loc = loc[1:]                      # "/<folder>": under the mapping folder, shared by frontends
+        if loc and (err := bad_path_part(loc, allow_slash=True)):
             errors.append(f"Media location for '{name}' {err}.")
 
     seen = set()

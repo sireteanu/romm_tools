@@ -218,3 +218,19 @@ def test_a_hidden_page_stops_refreshing(env):
     server, c = env.start()
     html = c.get("/").get_data(as_text=True)
     assert "visibilitychange" in html and "document.hidden" in html
+
+
+def test_frontends_can_share_one_media_folder(env):
+    make_dirs(env.roms, "snes", "snes/media", "psx", "psx/media")
+    server, c = env.start()
+    shared = "/retrobat/MEDIA_FULL"
+    r = save(c, {"roms/snes": ["", "snes", ""], "roms/psx": ["", "", "psx"]},
+             frontends=[fe("retrobat"), fe("retrobat-sdcard", media=True, location=shared),
+                        fe("retrobat-network", media=True, location=shared)])
+    assert r.status_code == 200, r.get_json()
+    assert server.run_sync("t")["ok"]
+    assert env.link("retrobat-sdcard", "snes") == os.path.join(env.roms, "snes")
+    assert env.link("retrobat", "MEDIA_FULL", "snes", "media") == os.path.join(env.roms, "snes", "media")
+    assert env.link("retrobat", "MEDIA_FULL", "psx", "media") == os.path.join(env.roms, "psx", "media")
+    bad = save(c, {}, frontends=[fe("x", media=True, location="/../etc")])
+    assert bad.status_code == 400
