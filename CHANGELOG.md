@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.5] - 2026-12-21
+
+### Fixed
+- **Import -custom folders suggests a match when the `-custom` game's title has extra words** (for example a
+  subtitle the full folder's copy doesn't have). 2.2.4 missed those.
+
 ## [2.2.4] - 2026-12-21
 
 ### Fixed

@@ -226,12 +226,13 @@ class Matcher:
         a = {t for t in n.split() if t not in _STOP}
         if not a:
             return "none", None
-        # candidates sharing the rarest word of the title
-        rare = min(a, key=lambda t: len(self.by_token.get(t, ())))
+        # candidates sharing a word with the title (very common words are skipped as a way in)
+        pool = set()
+        for t in a:
+            hits = self.by_token.get(t, ())
+            if len(hits) <= 3000:
+                pool.update(hits)
         best, best_d = None, None
-        pool = set(self.by_token.get(rare, ()))
-        if len(pool) > 5000:
-            return "none", None
         for m in pool:
             b = self.tokens[m]
             inter = a & b
