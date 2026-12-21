@@ -137,10 +137,16 @@ from the folder simply drops out of the set.
 
 **Import -custom folders** turns `<system>-custom` folders (a hand-made smaller copy next to the full
 folder) into custom sets: the set gets the games found in the full folder, matched by name, and the
-`-custom` row's names; the `-custom` row stays, unmapped. A file that differs in size is flagged (the
-full folder's copy is used). A system with games that are only in its `-custom` folder can't be
-imported until you move them into the full folder. The `-custom` folders themselves are never
-deleted - remove them once the sets look right.
+`-custom` row's names; the `-custom` row stays, unmapped. Games are matched by name first; a game
+without a twin is matched by title, ignoring the file type, region and other tags in brackets, a
+moved "The" (`Zelda, The` = `The Zelda`), `&`/`+`/`and`, punctuation and spacing (`Soul Calibur` =
+`Soulcalibur`). A title whose words are all in another one (`Hexen` and `Hexen - Beyond Heretic`, an
+edition or a subtitle) is only suggested, for you to tick or untick; a different number is never a
+match (`Game 2` isn't `Game`). A match always takes the whole game (all its discs and its `.m3u`).
+Covers and notes (`.jpg`, `.png`, `.txt`, `.nfo`...) are ignored. A file that differs in size is
+flagged (the full folder's copy is used). Games with no match keep a system from being imported
+unless you tick *Leave these out of the set* - they stay in the `-custom` folder, which is never
+deleted; remove it yourself once the set looks right.
 
 ---
 

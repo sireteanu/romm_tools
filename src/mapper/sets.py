@@ -168,17 +168,105 @@ def is_ours(path: str) -> bool:
         return False
 
 
+# files that sit in -custom folders but aren't games (covers, notes)
+JUNK_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".txt", ".nfo", ".db", ".url", ".pdf", ".md"}
+_STOP = {"the", "a", "an", "of", "and", "disney", "pixar"}
+_SEQUEL = re.compile(r"^(\d{1,2}|ii|iii|iv|v|vi|vii|viii|ix|x)$")
+_BRACKETS = re.compile(r"[\(\[][^\)\]]*[\)\]]")
+
+
+def _stem(name: str) -> str:
+    root, ext = os.path.splitext(name)
+    return root if ext and len(ext) <= 5 else name
+
+
+def _tags(name: str) -> list:
+    return [t.casefold() for t in _BRACKETS.findall(_stem(name))]
+
+
+def norm_title(name: str) -> str:
+    """"Legend of Zelda, The - Ocarina (USA) (Rev 1).rvz" -> "the legend of zelda ocarina"."""
+    t = _BRACKETS.sub(" ", _stem(name)).casefold()
+    t = re.sub(r"^(.*?),\s*(the|a|an)\b(.*)$", r"\2 \1\3", t)
+    t = t.replace("&", " and ").replace("+", " and ")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+def _tokens(name: str) -> set:
+    return {t for t in norm_title(name).split() if t not in _STOP}
+
+
+def fuzzy_match(name: str, candidates: list) -> tuple:
+    """Best entry of the full folder for an entry of a -custom folder that has no exact twin.
+    -> ("auto", entry): same title once file type, region tags, "The" and punctuation are ignored;
+       ("review", entry): one title's words are all in the other (an edition, a subtitle) - needs a look;
+       ("none", None)."""
+    def tag_score(m):
+        a, b = _tags(name), _tags(m)
+        return sum(1 for t in a if t in b) + (1 if os.path.splitext(m)[1].casefold() == os.path.splitext(name)[1].casefold() else 0)
+
+    s = _stem(name).casefold()
+    hits = [m for m in candidates if _stem(m).casefold() == s]
+    if not hits:
+        n = norm_title(name)
+        hits = [m for m in candidates if norm_title(m) == n]
+        if not hits and n:
+            k = n.replace(" ", "")
+            hits = [m for m in candidates if norm_title(m).replace(" ", "") == k]
+    if hits:
+        return "auto", max(hits, key=tag_score)
+    a = _tokens(name)
+    best, best_d = None, None
+    for m in candidates:
+        b = _tokens(m)
+        inter = a & b
+        if not inter or (inter != a and inter != b):
+            continue
+        diff = a ^ b
+        if any(_SEQUEL.match(t) for t in diff):        # "Game 2" is never "Game"
+            continue
+        d = (len(diff), -tag_score(m))
+        if best_d is None or d < best_d:
+            best, best_d = m, d
+    return ("review", best) if best else ("none", None)
+
+
 def compare_custom(base: str, custom: str) -> dict:
     """A <system>-custom folder against its full folder: what can become a set.
-    -> {"picked": [entries found in the full folder], "only_custom": [...], "different_size": [...]}"""
-    full = {n.casefold(): (n, d, s) for n, d, s in entries(base)}
-    picked, only, differ = [], [], []
+    -> {"picked": [entries of the full folder, whole games], "fuzzy": [{"custom", "match"}] (safe matches
+       by title), "review": [{"custom", "match"}] (likely matches to check), "only_custom": [no match],
+       "different_size": [same name, other size], "ignored": [covers, notes]}"""
+    full_items = entries(base)
+    full = {n.casefold(): (n, d, s) for n, d, s in full_items}
+    names = [n for n, _, _ in full_items]
+    group_of = {}
+    for g in games(base):
+        for e in g["entries"]:
+            group_of[e] = g["entries"]
+    picked, fuzzy, review, only, differ, ignored = [], [], [], [], [], []
+
+    def take(entry):
+        for e in group_of.get(entry, [entry]):
+            if e not in picked:
+                picked.append(e)
+
     for name, is_dir, size in entries(custom):
-        hit = full.get(name.casefold())
-        if hit is None:
-            only.append(name)
+        if not is_dir and os.path.splitext(name)[1].casefold() in JUNK_EXTS:
+            ignored.append(name)
             continue
-        picked.append(hit[0])
-        if not is_dir and not hit[1] and hit[2] != size:
-            differ.append(name)
-    return {"picked": picked, "only_custom": only, "different_size": differ}
+        hit = full.get(name.casefold())
+        if hit is not None:
+            take(hit[0])
+            if not is_dir and not hit[1] and hit[2] != size:
+                differ.append(name)
+            continue
+        kind, m = fuzzy_match(name, names)
+        if kind == "auto":
+            fuzzy.append({"custom": name, "match": m})
+            take(m)
+        elif kind == "review":
+            review.append({"custom": name, "match": m})
+        else:
+            only.append(name)
+    return {"picked": picked, "fuzzy": fuzzy, "review": review, "only_custom": only,
+            "different_size": differ, "ignored": ignored, "group_of": group_of}

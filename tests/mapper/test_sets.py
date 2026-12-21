@@ -91,7 +91,8 @@ def test_a_folder_link_in_the_way_is_replaced_but_a_real_gamelist_is_kept(env):
     # import: the -custom row's names move to the set, the -custom row stays, unmapped
     prev = c.get("/api/sets/import-custom").get_json()["systems"]
     assert prev == [{"custom": "roms/gamecube-custom", "folder": "roms/gamecube", "has_set": False,
-                     "in_mapping": True, "picked": 1, "only_custom": [], "different_size": []}]
+                     "in_mapping": True, "picked": 1, "fuzzy": [], "review": [], "only_custom": [],
+                     "different_size": [], "ignored": []}]
     r = c.post("/api/sets/import-custom", json={"folders": ["roms/gamecube"]}).get_json()
     assert r["imported"][0]["games"] == 1
     rows = {x["folder"]: x for x in state(c)["rows"]}
@@ -142,3 +143,43 @@ def test_set_games_survive_a_grid_save_and_bad_names_are_refused(env):
     picker = c.get("/api/set?folder=roms/gamecube").get_json()
     assert [g["title"] for g in picker["games"] if g["picked"]] == ["Wind Waker"]
     assert picker["gamelist"] is True
+
+
+def test_fuzzy_matching_of_custom_games(tmp_path):
+    full = ["Legend of Zelda, The - Wind Waker (USA).rvz", "Disney-Pixar The Incredibles (USA).rvz",
+            "Super Game (USA).rvz", "Super Game 2 (USA).rvz", "Soulcalibur II (USA).rvz", "Hexen - Beyond Heretic (USA).chd"]
+    m = sets.fuzzy_match
+    assert m("Legend of Zelda, The - Wind Waker (Europe).iso", full) == ("auto", full[0])     # region, file type
+    assert m("The Legend of Zelda - Wind Waker.rvz", full) == ("auto", full[0])             # "The" moved
+    assert m("Soul Calibur II (USA).rvz", full) == ("auto", full[4])                        # spacing
+    assert m("Incredibles, The (USA).rvz", full) == ("review", full[1])                      # extra words
+    assert m("Hexen (USA).chd", full) == ("review", full[5])
+    assert m("Super Game 3 (USA).rvz", full) == ("none", None)                               # a sequel isn't a match
+    assert m("Super Game 2 (Japan).rvz", full) == ("auto", full[3])
+
+
+def test_import_uses_fuzzy_matches_whole_games_and_asks_about_the_rest(env):
+    gc = os.path.join(env.roms, "gamecube")
+    for n in ("Tales (USA) (Disc 1).rvz", "Tales (USA) (Disc 2).rvz", "Tales (USA).m3u",
+              "Disney-Pixar The Incredibles (USA).rvz", "Metroid Prime (USA).rvz"):
+        put(gc, n)
+    cust = os.path.join(env.roms, "gamecube-custom")
+    for n in ("Tales (Europe).m3u", "Incredibles, The (USA).rvz", "Homebrew.rvz", "cover.jpg", "Metroid Prime (USA).rvz"):
+        put(cust, n)
+    server, c = env.start()
+    save(c, {"roms/gamecube-custom": ["SDCARD/gamecube"]}, frontends=[fe("retrobat")])
+    prev = c.get("/api/sets/import-custom").get_json()["systems"][0]
+    assert prev["fuzzy"] == [{"custom": "Tales (Europe).m3u", "match": "Tales (USA).m3u"}]
+    assert prev["review"] == [{"custom": "Incredibles, The (USA).rvz", "match": "Disney-Pixar The Incredibles (USA).rvz"}]
+    assert prev["only_custom"] == ["Homebrew.rvz"] and prev["ignored"] == ["cover.jpg"]
+    # not accepted yet: skipped
+    r = c.post("/api/sets/import-custom", json={"folders": ["roms/gamecube"]}).get_json()
+    assert r["imported"] == []
+    # accept the suggestion and leave the homebrew out
+    r = c.post("/api/sets/import-custom", json={"folders": ["roms/gamecube"],
+                                                 "accept": {"roms/gamecube": ["Incredibles, The (USA).rvz"]},
+                                                 "leave_out": ["roms/gamecube"]}).get_json()
+    assert r["imported"][0]["left_out"] == ["Homebrew.rvz"]
+    games = {x["folder"]: x for x in state(c)["rows"]}["roms/gamecube#set"]["games"]
+    assert games == ["Disney-Pixar The Incredibles (USA).rvz", "Metroid Prime (USA).rvz", "Tales (USA) (Disc 1).rvz",
+                     "Tales (USA) (Disc 2).rvz", "Tales (USA).m3u"]                 # whole game: both discs
