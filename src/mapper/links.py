@@ -108,7 +108,7 @@ def desired(mapping: dict, dest: str, resolve) -> tuple:
                 taken.add(link)
                 if is_set:
                     for g in picked:
-                        want[os.path.join(link, g)] = os.path.join(src, g)
+                        want[os.path.join(link, *g.split("/"))] = os.path.join(src, *g.split("/"))
                     if os.path.isdir(os.path.join(src, "media")):
                         want[os.path.join(link, "media")] = os.path.join(src, "media")
                     if text is not None:

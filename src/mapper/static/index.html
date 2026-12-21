@@ -869,13 +869,13 @@ async function openSet(folder) {
 const gkey = (g) => g.entries[0];          // an entry belongs to one game only
 function shownGames() {
   const q = $("setQ").value.trim().toLowerCase(), only = $("setOnly").checked;
-  return setState.games.filter(g => (!q || g.title.toLowerCase().includes(q) || g.entries.some(e => e.toLowerCase().includes(q))) &&
+  return setState.games.filter(g => (!q || g.title.toLowerCase().includes(q) || (g.category || "").toLowerCase().includes(q) || g.entries.some(e => e.toLowerCase().includes(q))) &&
     (!only || setState.picked.has(gkey(g))));
 }
 function drawSet() {
   const list = shownGames();
   $("setList").innerHTML = list.slice(0, 3000).map((g, i) =>
-    `<label><input type="checkbox" data-g="${esc(gkey(g))}" ${setState.picked.has(gkey(g)) ? "checked" : ""}> <span>${esc(g.title)}` +
+    `<label><input type="checkbox" data-g="${esc(gkey(g))}" ${setState.picked.has(gkey(g)) ? "checked" : ""}> <span>${g.category ? `<span class="hint">${esc(g.category)} / </span>` : ""}${esc(g.title)}` +
     (g.entries.length > 1 ? ` <span class="hint">(${g.entries.length} files)</span>` : "") +
     `</span><small>${g.dir ? "folder" : esc(fmtSize(g.size))}</small></label>`).join("") +
     (list.length > 3000 ? `<div class="hint">${list.length - 3000} more - search to narrow the list</div>` : "") +
