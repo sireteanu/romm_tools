@@ -121,8 +121,11 @@ def desired(mapping: dict, dest: str, resolve) -> tuple:
                 media = os.path.join(src, "media")
                 if os.path.isdir(media):
                     rel = name.split("/", 1)[1] if "/" in name else name
-                    mlink = os.path.join(dest, fe["name"], fe.get("media_location") or MEDIA_DEFAULT,
-                                         *rel.split("/"), "media")
+                    loc = fe.get("media_location") or MEDIA_DEFAULT
+                    # "/retrobat/MEDIA_FULL": a place under the mapping folder, shared by several frontends
+                    base = os.path.join(dest, *loc.strip("/").split("/")) if loc.startswith("/") \
+                        else os.path.join(dest, fe["name"], *loc.split("/"))
+                    mlink = os.path.join(base, *rel.split("/"), "media")
                     want.setdefault(mlink, media)
     return want, files, notes
 

@@ -9,6 +9,15 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.9] - 2026-12-21
+
+### New
+- **Each frontend's column shows its size.** Under a frontend's name: how many folders it links and how big they are
+  (from the last Space calculation), and what's left of the size you typed for it. It updates as you edit.
+- **Frontends can share one media folder.** A media location that starts with `/` is a folder under the mapping
+  folder, so `retrobat-sdcard`, `retrobat-drive` and `retrobat-network` can all link their media into
+  `/retrobat/MEDIA_FULL`.
+
 ## [2.2.8] - 2026-12-21
 
 ### New

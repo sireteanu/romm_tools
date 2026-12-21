@@ -106,6 +106,7 @@
   .badge { display: inline-block; font-size: 10.5px; font-weight: 500; line-height: 1; border-radius: 6px; padding: 3px 7px;
            margin-left: 6px; border: 1px solid var(--line-strong); background: var(--surface); vertical-align: 1px; }
   tr.setrow td.folder .name { padding-left: 14px; }
+  .fe-total { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 12px; }
   .setbtn { padding: 1px 7px; font-size: 11.5px; margin-left: 6px; }
   .setdlg .glist { max-height: 52vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; margin: 8px 0; }
   .setdlg .glist label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
@@ -707,7 +708,8 @@ function renderGrid() {
       <div class="row"><input type="text" class="fe-name" data-fe="${i}" data-k="name" value="${esc(f.name)}" title="Frontend / output folder name">
         <button class="icon" data-delfe="${i}" title="Remove this frontend column">✕</button></div>
       <label><input type="checkbox" data-fe="${i}" data-k="media_toggle" ${f.media_toggle === "1" ? "checked" : ""}> link media/ folders</label>
-      <input type="text" data-fe="${i}" data-k="media_location" value="${esc(f.media_location)}" placeholder="media location (MEDIA_FULL)" ${f.media_toggle === "1" ? "" : "hidden"}>
+      <input type="text" data-fe="${i}" data-k="media_location" value="${esc(f.media_location)}" placeholder="media location (MEDIA_FULL)" title="Folder for the media links, inside this frontend's folder. Start it with / to put it under the links folder instead, so several frontends can share one (e.g. /retrobat/MEDIA_FULL)." ${f.media_toggle === "1" ? "" : "hidden"}>
+      <div class="fe-total hint" data-fetotal="${i}"></div>
     </div></th>`;
   });
   head += `<th></th></tr></thead>`;
@@ -733,6 +735,30 @@ function renderGrid() {
     : `<tbody><tr><td class="empty">No folders yet. Click “Scan now” or “+ Folder”.</td></tr></tbody>`;
   applyFilter();
   markDuplicates();
+  updateTotals();
+}
+
+// the size of everything a frontend's column links to (from the last Space calculation)
+function updateTotals() {
+  model.frontends.forEach((f, i) => {
+    const el = document.querySelector(`[data-fetotal="${i}"]`); if (!el) return;
+    const seen = new Set(); let bytes = 0, n = 0, unknown = 0;
+    model.rows.forEach(r => {
+      const v = (r.values[i] || "").trim(); if (!v || seen.has(v.toLowerCase())) return;
+      seen.add(v.toLowerCase()); n++;
+      const b = space.rows ? space.rows[r.folder] : null;
+      if (b == null) unknown++; else bytes += b;
+    });
+    if (!n) { el.textContent = ""; return; }
+    const cap = space.caps[f.name + "/(top level)"];
+    let txt = `${n} folder${n === 1 ? "" : "s"}`;
+    if (space.rows) {
+      txt += ` · ${fmtGB(bytes)}${unknown ? ` + ${unknown} not sized` : ""}`;
+      if (cap) txt += bytes > cap * 1e9 ? ` · ${fmtGB(bytes - cap * 1e9)} over ${cap} GB` : ` · ${fmtGB(cap * 1e9 - bytes)} free of ${cap} GB`;
+    } else txt += " · Space → Calculate sizes";
+    el.textContent = txt;
+    el.classList.toggle("bad", !!(space.rows && cap && bytes > cap * 1e9));
+  });
 }
 
 // two rows giving the same name to one frontend: only the first gets the link
@@ -781,6 +807,7 @@ $("grid").addEventListener("input", (e) => {
     if (r.status !== "missing" && r.status !== "new") r.status = rowStatus(r);
     setDirty(true);
     markDuplicates();
+    updateTotals();
   } else if (t.dataset.fe !== undefined) {
     const f = model.frontends[+t.dataset.fe];
     if (t.type === "checkbox") {
@@ -909,9 +936,9 @@ $("spaceList").addEventListener("change", async (e) => {
   const v = parseFloat(e.target.value);
   if (v > 0) space.caps[k] = v; else delete space.caps[k];
   await api("PUT", "api/capacities", space.caps).catch(err => alert(err.message));
-  drawSpace();
+  drawSpace(); updateTotals();
 });
-loadSpace().then(() => { if (space.rows && model) renderGrid(); });
+loadSpace().then(() => { if (space.rows && model) updateTotals(); });
 
 // ------------------------------------------------------------- custom sets
 
