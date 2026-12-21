@@ -196,39 +196,63 @@ def _tokens(name: str) -> set:
     return {t for t in norm_title(name).split() if t not in _STOP}
 
 
-def fuzzy_match(name: str, candidates: list) -> tuple:
+class Matcher:
+    """The entries of a full folder, indexed once for fuzzy_match (a big folder has tens of thousands)."""
+
+    def __init__(self, candidates: list):
+        self.candidates = list(candidates)
+        self.by_stem, self.by_norm, self.by_compact, self.by_token = {}, {}, {}, {}
+        self.tokens = {}
+        for m in self.candidates:
+            n = norm_title(m)
+            self.by_stem.setdefault(_stem(m).casefold(), []).append(m)
+            self.by_norm.setdefault(n, []).append(m)
+            self.by_compact.setdefault(n.replace(" ", ""), []).append(m)
+            toks = {t for t in n.split() if t not in _STOP}
+            self.tokens[m] = toks
+            for t in toks:
+                self.by_token.setdefault(t, []).append(m)
+
+    def match(self, name: str) -> tuple:
+        def tag_score(m):
+            a, b = _tags(name), _tags(m)
+            return sum(1 for t in a if t in b) + (1 if os.path.splitext(m)[1].casefold() == os.path.splitext(name)[1].casefold() else 0)
+
+        n = norm_title(name)
+        hits = self.by_stem.get(_stem(name).casefold()) or self.by_norm.get(n) or \
+            (self.by_compact.get(n.replace(" ", "")) if n else None)
+        if hits:
+            return "auto", max(hits, key=tag_score)
+        a = {t for t in n.split() if t not in _STOP}
+        if not a:
+            return "none", None
+        # candidates sharing the rarest word of the title
+        rare = min(a, key=lambda t: len(self.by_token.get(t, ())))
+        best, best_d = None, None
+        pool = set(self.by_token.get(rare, ()))
+        if len(pool) > 5000:
+            return "none", None
+        for m in pool:
+            b = self.tokens[m]
+            inter = a & b
+            if inter != a and inter != b:
+                continue
+            diff = a ^ b
+            if any(_SEQUEL.match(t) for t in diff):        # "Game 2" is never "Game"
+                continue
+            d = (len(diff), -tag_score(m), m)
+            if best_d is None or d < best_d:
+                best, best_d = m, d
+        return ("review", best) if best else ("none", None)
+
+
+def fuzzy_match(name: str, candidates) -> tuple:
     """Best entry of the full folder for an entry of a -custom folder that has no exact twin.
     -> ("auto", entry): same title once file type, region tags, "The" and punctuation are ignored;
        ("review", entry): one title's words are all in the other (an edition, a subtitle) - needs a look;
-       ("none", None)."""
-    def tag_score(m):
-        a, b = _tags(name), _tags(m)
-        return sum(1 for t in a if t in b) + (1 if os.path.splitext(m)[1].casefold() == os.path.splitext(name)[1].casefold() else 0)
-
-    s = _stem(name).casefold()
-    hits = [m for m in candidates if _stem(m).casefold() == s]
-    if not hits:
-        n = norm_title(name)
-        hits = [m for m in candidates if norm_title(m) == n]
-        if not hits and n:
-            k = n.replace(" ", "")
-            hits = [m for m in candidates if norm_title(m).replace(" ", "") == k]
-    if hits:
-        return "auto", max(hits, key=tag_score)
-    a = _tokens(name)
-    best, best_d = None, None
-    for m in candidates:
-        b = _tokens(m)
-        inter = a & b
-        if not inter or (inter != a and inter != b):
-            continue
-        diff = a ^ b
-        if any(_SEQUEL.match(t) for t in diff):        # "Game 2" is never "Game"
-            continue
-        d = (len(diff), -tag_score(m))
-        if best_d is None or d < best_d:
-            best, best_d = m, d
-    return ("review", best) if best else ("none", None)
+       ("none", None). `candidates`: the full folder's entries, or a Matcher of them."""
+    m = candidates if isinstance(candidates, Matcher) else Matcher(candidates)
+    return m.match(name)
 
 
 def compare_custom(base: str, custom: str) -> dict:
@@ -238,7 +262,7 @@ def compare_custom(base: str, custom: str) -> dict:
        "different_size": [same name, other size], "ignored": [covers, notes]}"""
     full_items = entries(base)
     full = {n.casefold(): (n, d, s) for n, d, s in full_items}
-    names = [n for n, _, _ in full_items]
+    names = Matcher([n for n, _, _ in full_items])
     group_of = {}
     for g in games(base):
         for e in g["entries"]:
