@@ -139,7 +139,8 @@ made of links, so no game is stored twice, and it gets a `gamelist.xml` with jus
 Rows are marked *New* (not saved yet), *Unmapped* (no names yet) and *Missing* (the folder is gone
 from disk - its links come back when it does). Use the chips to filter, the search box to find a
 folder, and **Remove missing rows** to tidy up. If two rows give the same name to one frontend,
-the second turns orange: only the first row gets that link.
+the second turns orange: only the first row gets that link. To put one folder inside another, give
+it a name with a `/` (`TurboGrafx-16/CD`).
 
 **+ Folder** adds a row for a folder that doesn't exist yet (type it as `<source name>/<path>`).
 
