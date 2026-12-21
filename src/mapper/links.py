@@ -8,6 +8,9 @@ and, when the frontend links media folders and <source>/media exists:
 (the same layout rom-mapper.sh made; media location defaults to MEDIA_FULL). When two rows give
 one frontend the same name, the first row gets the link.
 
+A custom set row (sets.py, key "<folder>#set") gets a real folder instead of one link: a link per
+picked game, a link to media/, and a generated gamelist.xml (the only files a resync writes).
+
 Unlike the script, a resync changes only what differs: missing links are made, links pointing
 somewhere else are corrected, links nobody wants any more are removed, and everything else is left
 alone - so frontends never see an empty folder while it runs. Only symlinks are ever removed; a
@@ -16,6 +19,8 @@ real file or folder inside the mapping folder is reported and kept.
 from __future__ import annotations
 
 import os
+
+from . import sets
 
 MEDIA_DEFAULT = "MEDIA_FULL"
 FORBIDDEN_DEST = {"", "/", "/mnt", "/mnt/user", "/mnt/disks", "/mnt/cache", "/config", "/data", "/syncdata",
@@ -73,22 +78,45 @@ def check_dest(dest: str, source_paths) -> str | None:
 
 def desired_links(mapping: dict, dest: str, resolve) -> tuple:
     """-> ({link path: target}, [notes]). `resolve(folder key)` gives the folder on disk or None."""
+    want, _files, notes = desired(mapping, dest, resolve)
+    return want, notes
+
+
+def desired(mapping: dict, dest: str, resolve) -> tuple:
+    """-> ({link path: target}, {generated file path: text}, [notes])."""
     want: dict = {}
+    files: dict = {}
     notes: list = []
+    taken: set = set()          # link paths and set folders already given to a row
     fes = mapping["frontends"]
     for row in mapping["rows"]:
-        src = resolve(row["folder"])
+        key = row["folder"]
+        src = resolve(sets.base_of(key))
         if not src or not os.path.isdir(src):
             continue                                   # missing on disk: its links wait for it
+        is_set = sets.is_set(key)
+        picked = [g for g in row.get("games") or [] if os.path.lexists(os.path.join(src, g))] if is_set else []
+        text = sets.gamelist_text(src, picked) if is_set else None
         for fe, raw in zip(fes, row["values"]):
             name = (raw or "").strip()
             if not name:
                 continue
             link = os.path.join(dest, fe["name"], *name.split("/"))
-            if link in want:
-                notes.append(f"{fe['name']}/{name}: already given to another folder - {row['folder']} skipped")
+            if link in taken or any(link.startswith(t + "/") or t.startswith(link + "/") for t in taken):
+                notes.append(f"{fe['name']}/{name}: already given to another folder - {key} skipped")
             else:
-                want[link] = src
+                taken.add(link)
+                if is_set:
+                    for g in picked:
+                        want[os.path.join(link, g)] = os.path.join(src, g)
+                    if os.path.isdir(os.path.join(src, "media")):
+                        want[os.path.join(link, "media")] = os.path.join(src, "media")
+                    if text is not None:
+                        files[os.path.join(link, sets.GAMELIST)] = text
+                    if not picked:
+                        notes.append(f"{fe['name']}/{name}: the custom set of {sets.base_of(key)} has no games yet")
+                else:
+                    want[link] = src
             if fe.get("media_toggle") == "1":
                 media = os.path.join(src, "media")
                 if os.path.isdir(media):
@@ -96,16 +124,43 @@ def desired_links(mapping: dict, dest: str, resolve) -> tuple:
                     mlink = os.path.join(dest, fe["name"], fe.get("media_location") or MEDIA_DEFAULT,
                                          *rel.split("/"), "media")
                     want.setdefault(mlink, media)
-    return want, notes
+    return want, files, notes
 
 
-def apply(want: dict, dest: str) -> dict:
-    """Make the mapping folder match `want`. -> {created, updated, removed, kept, problems}"""
-    res = {"created": 0, "updated": 0, "removed": 0, "kept": 0, "problems": []}
+def _clear_link_parents(path: str, dest: str, want: dict, res: dict) -> None:
+    """A folder link where a set now needs a real folder (e.g. the old <system>-custom row's link):
+    remove it, so the set's folder can be made. Only links nobody wants are removed."""
+    rel = os.path.relpath(os.path.dirname(path), dest)
+    if rel in (".", ""):
+        return
+    p = dest
+    for part in rel.split(os.sep):
+        p = os.path.join(p, part)
+        if os.path.islink(p):
+            if p in want:
+                return
+            os.remove(p)
+            res["removed"] += 1
+            return
+        if not os.path.lexists(p):
+            return
+
+
+def apply(want: dict, dest: str, files: dict | None = None) -> dict:
+    """Make the mapping folder match `want` (links) and `files` (generated gamelists).
+    -> {created, updated, removed, kept, written, problems}"""
+    files = files or {}
+    res = {"created": 0, "updated": 0, "removed": 0, "kept": 0, "written": 0, "problems": []}
     dest = os.path.abspath(dest)
     owner = _owner()
     _makedirs(dest, owner)
     real_dest = os.path.realpath(dest)
+
+    for path in sorted(set(want) | set(files)):
+        try:
+            _clear_link_parents(path, dest, want, res)
+        except OSError as e:
+            res["problems"].append(f"{os.path.relpath(path, dest)}: {e.strerror or e}")
 
     for link, target in sorted(want.items()):
         parent = os.path.dirname(link)
@@ -133,10 +188,40 @@ def apply(want: dict, dest: str) -> dict:
         except OSError as e:
             res["problems"].append(f"{os.path.relpath(link, dest)}: {e.strerror or e}")
 
+    for path, text in sorted(files.items()):
+        parent = os.path.dirname(path)
+        if not os.path.realpath(parent if os.path.lexists(parent) else os.path.dirname(parent)).startswith(real_dest):
+            res["problems"].append(f"{os.path.relpath(path, dest)}: its folder is a link to another place - skipped")
+            continue
+        try:
+            _makedirs(parent, owner)
+            if os.path.islink(path):
+                os.remove(path)
+            elif os.path.lexists(path):
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    if f.read() == text:
+                        res["kept"] += 1
+                        continue
+                if not sets.is_ours(path):
+                    res["problems"].append(f"{os.path.relpath(path, dest)}: a file that isn't the set's gamelist is in the way - left alone")
+                    continue
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, path)
+            if owner:
+                try:
+                    os.lchown(path, *owner)
+                except OSError:
+                    pass
+            res["written"] += 1
+        except OSError as e:
+            res["problems"].append(f"{os.path.relpath(path, dest)}: {e.strerror or e}")
+
     # remove links nobody wants any more, then folders left empty (never the mapping folder itself)
     stray = 0
-    for root, dirs, files in os.walk(dest, topdown=False):
-        for name in dirs + files:
+    for root, dirs, names_files in os.walk(dest, topdown=False):
+        for name in dirs + names_files:
             p = os.path.join(root, name)
             if os.path.islink(p):
                 if p not in want:
@@ -145,7 +230,16 @@ def apply(want: dict, dest: str) -> dict:
                         res["removed"] += 1
                     except OSError as e:
                         res["problems"].append(f"{os.path.relpath(p, dest)}: {e.strerror or e}")
-            elif name in files:
+            elif name in names_files:
+                if p in files:
+                    continue
+                if name == sets.GAMELIST and sets.is_ours(p):
+                    try:
+                        os.remove(p)                 # a set's gamelist nobody wants any more
+                        res["removed"] += 1
+                    except OSError as e:
+                        res["problems"].append(f"{os.path.relpath(p, dest)}: {e.strerror or e}")
+                    continue
                 stray += 1
         if root != dest:
             try:
@@ -160,6 +254,8 @@ def apply(want: dict, dest: str) -> dict:
 def describe(res: dict) -> str:
     out = (f"{res['created']} links created, {res['updated']} corrected, {res['removed']} removed, "
            f"{res['kept']} unchanged")
+    if res.get("written"):
+        out += f", {res['written']} set gamelist(s) written"
     if res["problems"]:
         out += f"; {len(res['problems'])} problem(s)"
     return out

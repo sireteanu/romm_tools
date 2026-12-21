@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
-from . import links, romm
+from . import links, romm, sets
 from ..version import get_version
 
 __version__ = get_version()
@@ -200,13 +200,23 @@ def parse_mapping(raw):
     rows = []
     for r in data.get("rows") or []:
         vals = [str(v or "") for v in r.get("values") or []]
-        rows.append({"folder": str(r.get("folder") or ""), "values": (vals + [""] * len(fes))[:len(fes)]})
+        row = {"folder": str(r.get("folder") or ""), "values": (vals + [""] * len(fes))[:len(fes)]}
+        if sets.is_set(row["folder"]):
+            row["games"] = [str(g) for g in r.get("games") or [] if g]
+        rows.append(row)
     return {"key_header": data.get("key_header") or "Folder", "frontends": fes, "rows": rows}
+
+
+def _saved_row(r):
+    out = {"folder": r["folder"], "values": r["values"]}
+    if sets.is_set(r["folder"]):
+        out["games"] = list(r.get("games") or [])
+    return out
 
 
 def write_mapping(m):
     text = json.dumps({"key_header": m.get("key_header") or "Folder", "frontends": m["frontends"],
-                       "rows": [{"folder": r["folder"], "values": r["values"]} for r in m["rows"]]},
+                       "rows": [_saved_row(r) for r in m["rows"]]},
                       ensure_ascii=False, indent=1)
     if os.path.exists(MAPPING_FILE):
         shutil.copy2(MAPPING_FILE, MAPPING_FILE + ".bak")
@@ -254,8 +264,11 @@ def validate_mapping(m):
         if not folder.strip():
             errors.append("A row has no folder name.")
             continue
-        if err := bad_path_part(folder, allow_slash=True):
+        if err := bad_path_part(sets.base_of(folder), allow_slash=True):
             errors.append(f"Folder '{folder}' {err}.")
+        for g in r.get("games") or [] if sets.is_set(folder) else []:
+            if not isinstance(g, str) or not g or "/" in g or "\\" in g or g in (".", "..") or "\n" in g:
+                errors.append(f"Custom set of '{sets.base_of(folder)}': '{g}' isn't a name inside the folder.")
         if folder in seen:
             errors.append(f"Folder '{folder}' appears twice.")
         seen.add(folder)
@@ -314,7 +327,8 @@ def split_key(key, sources):
 
 
 def key_path(key, sources):
-    src, rest = split_key(key, sources)
+    """The folder on disk for a row key (a custom set's key gives its folder's path)."""
+    src, rest = split_key(sets.base_of(key), sources)
     if src is None:
         return None
     return os.path.join(src["path"], rest) if rest else src["path"]
@@ -393,6 +407,9 @@ def build_view():
 
     for r in m["rows"]:
         path = key_path(r["folder"], sources)
+        if sets.is_set(r["folder"]):
+            r["set_of"] = sets.base_of(r["folder"])
+            r["games"] = r.get("games") or []
         if not disk_error and not (path and os.path.isdir(path)):
             r["status"] = "missing"
         elif any(r["values"]):
@@ -477,8 +494,8 @@ def run_sync(trigger):
         problem = links.check_dest(DEST_PATH, [x["path"] for x in sources])
         if problem:
             raise RuntimeError(problem)
-        want, notes = links.desired_links(m, DEST_PATH, lambda key: key_path(key, sources))
-        res = links.apply(want, DEST_PATH)
+        want, files, notes = links.desired(m, DEST_PATH, lambda key: key_path(key, sources))
+        res = links.apply(want, DEST_PATH, files)
         ok = True
         lines.append(links.describe(res))
         lines += notes + res["problems"]
@@ -788,7 +805,9 @@ def api_save(body: Any = Body(None)):
     m = {
         "key_header": "Folder",
         "frontends": body.get("frontends") or [],
-        "rows": [{"folder": r.get("folder", ""), "values": r.get("values", [])} for r in body.get("rows") or []],
+        "rows": [{"folder": r.get("folder", ""), "values": r.get("values", []),
+                  **({"games": r["games"]} if isinstance(r.get("games"), list) else {})}
+                 for r in body.get("rows") or []],
     }
     errors = validate_mapping(m)
     if errors:
@@ -801,11 +820,150 @@ def api_save(body: Any = Body(None)):
             return jsonify({"error": "conflict",
                             "details": ["The mapping changed since you loaded it (e.g. a scheduled scan added folders)."]}, 409)
         m["key_header"] = current["key_header"]
+        # a custom set's games are saved by its own dialog; a grid save that doesn't send them keeps them
+        kept = {r["folder"]: r.get("games") or [] for r in current["rows"] if sets.is_set(r["folder"])}
+        for r in m["rows"]:
+            if sets.is_set(r["folder"]) and "games" not in r:
+                r["games"] = kept.get(r["folder"], [])
         version = write_mapping(m)
     log(f"Mapping saved: {len(m['rows'])} folders × {len(m['frontends'])} frontends")
 
     synced = start_sync_async("after save") if body.get("resync") else False
     return jsonify({"ok": True, "version": version, "sync_started": synced})
+
+
+# ---------------------------------------------------------------- custom sets
+
+def _base_row_path(folder):
+    sources = get_sources()
+    key = full_key(sets.base_of(folder or ""), sources)
+    path = key_path(key, sources)
+    if not folder or bad_path_part(sets.base_of(folder), allow_slash=True) or not path or not os.path.isdir(path):
+        return key, None
+    return key, path
+
+
+@app.get("/api/set")
+def api_set_get(folder: str = ""):
+    """The games in a ROM folder for the custom set picker, and which are picked."""
+    key, path = _base_row_path(folder)
+    if not path:
+        return jsonify({"error": f"Folder not found: {folder}"}, 404)
+    with csv_lock:
+        m = parse_mapping(read_raw())
+    sources = get_sources()
+    row = next((r for r in m["rows"] if full_key(r["folder"], sources) == sets.set_key(key)), None)
+    picked = set(row.get("games") or []) if row else set()
+    games = sets.games(path)
+    for g in games:
+        g["picked"] = any(e in picked for e in g["entries"])
+    return jsonify({"folder": key, "path": path, "exists": row is not None, "games": games,
+                    "gamelist": os.path.isfile(os.path.join(path, sets.GAMELIST))})
+
+
+@app.put("/api/set")
+def api_set_put(body: Any = Body(None)):
+    """Create or change a folder's custom set: {folder, games: [entry names]}. The set's row is put
+    right under its folder's row; its names per frontend are kept."""
+    body = body or {}
+    key, path = _base_row_path(body.get("folder"))
+    if not path:
+        return jsonify({"error": f"Folder not found: {body.get('folder')}"}, 404)
+    have = {n for n, _, _ in sets.entries(path)}
+    games = sorted({g for g in body.get("games") or [] if isinstance(g, str) and g in have}, key=str.casefold)
+    sources = get_sources()
+    with csv_lock:
+        m = parse_mapping(read_raw())
+        for r in m["rows"]:
+            r["folder"] = full_key(r["folder"], sources)
+        skey = sets.set_key(key)
+        row = next((r for r in m["rows"] if r["folder"] == skey), None)
+        if row is None:
+            row = {"folder": skey, "values": [""] * len(m["frontends"]), "games": games}
+            at = next((i for i, r in enumerate(m["rows"]) if r["folder"] == key), len(m["rows"]) - 1)
+            m["rows"].insert(at + 1, row)
+        row["games"] = games
+        version = write_mapping(m)
+    log(f"Custom set of {key}: {len(games)} entries")
+    return jsonify({"ok": True, "version": version, "games": len(games)})
+
+
+@app.delete("/api/set")
+def api_set_delete(folder: str = ""):
+    sources = get_sources()
+    skey = sets.set_key(full_key(sets.base_of(folder), sources))
+    with csv_lock:
+        m = parse_mapping(read_raw())
+        before = len(m["rows"])
+        m["rows"] = [r for r in m["rows"] if full_key(r["folder"], sources) != skey]
+        if len(m["rows"]) == before:
+            return jsonify({"error": "That folder has no custom set."}, 404)
+        version = write_mapping(m)
+    log(f"Custom set of {sets.base_of(skey)} removed (its links go at the next resync)")
+    return jsonify({"ok": True, "version": version})
+
+
+def custom_candidates(m, sources):
+    """Rows whose folder ends in -custom next to a folder without it: what the import can turn into sets."""
+    keys = {full_key(r["folder"], sources) for r in m["rows"]}
+    out = []
+    for r in m["rows"]:
+        k = full_key(r["folder"], sources)
+        if sets.is_set(k) or not k.lower().endswith(sets.CUSTOM_SUFFIX):
+            continue
+        base = k[: -len(sets.CUSTOM_SUFFIX)]
+        cpath, bpath = key_path(k, sources), key_path(base, sources)
+        if not (cpath and bpath and os.path.isdir(cpath) and os.path.isdir(bpath)):
+            continue
+        cmp = sets.compare_custom(bpath, cpath)
+        out.append({"custom": k, "folder": base, "values": r["values"], "has_set": sets.set_key(base) in keys,
+                    "in_mapping": base in keys, **cmp})
+    return out
+
+
+@app.get("/api/sets/import-custom")
+def api_import_custom_preview():
+    sources = get_sources()
+    with csv_lock:
+        m = parse_mapping(read_raw())
+    return jsonify({"systems": [{k: v for k, v in c.items() if k != "values"} | {"picked": len(c["picked"])}
+                                for c in custom_candidates(m, sources)]})
+
+
+@app.post("/api/sets/import-custom")
+def api_import_custom(body: Any = Body(None)):
+    """Turn the chosen <system>-custom rows into custom sets of <system>: the set gets the games
+    found in the full folder and the -custom row's names; the -custom row keeps its place, unmapped.
+    Nothing on disk changes until the resync, and the -custom folders are never deleted."""
+    wanted = set((body or {}).get("folders") or [])
+    sources = get_sources()
+    done, skipped = [], []
+    with csv_lock:
+        m = parse_mapping(read_raw())
+        for r in m["rows"]:
+            r["folder"] = full_key(r["folder"], sources)
+        for c in custom_candidates(m, sources):
+            if c["folder"] not in wanted:
+                continue
+            if c["only_custom"]:
+                skipped.append({"folder": c["folder"], "reason": f"{len(c['only_custom'])} game(s) are only in {c['custom']}"})
+                continue
+            if c["has_set"]:
+                skipped.append({"folder": c["folder"], "reason": "already has a custom set"})
+                continue
+            if not c["in_mapping"]:
+                m["rows"].append({"folder": c["folder"], "values": [""] * len(m["frontends"])})
+            at = next(i for i, r in enumerate(m["rows"]) if r["folder"] == c["folder"])
+            m["rows"].insert(at + 1, {"folder": sets.set_key(c["folder"]), "values": list(c["values"]),
+                                      "games": sorted(set(c["picked"]), key=str.casefold)})
+            for r in m["rows"]:
+                if r["folder"] == c["custom"]:
+                    r["values"] = [""] * len(m["frontends"])
+            done.append({"folder": c["folder"], "games": len(c["picked"]), "different_size": c["different_size"]})
+        version = write_mapping(m) if done else version_of(read_raw())
+    if done:
+        log(f"Imported {len(done)} -custom folder(s) as custom sets: " + ", ".join(d["folder"] for d in done))
+    return jsonify({"ok": True, "version": version, "imported": done, "skipped": skipped})
 
 
 @app.post("/api/scan")

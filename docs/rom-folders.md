@@ -43,6 +43,7 @@ instructions are in the [user guide](user-guide.md).
 | Mapping grid | One row per folder found in your source folders, one column per frontend. Type the name a frontend should see; blank = no link. Double-click an empty cell to use the folder's own name. |
 | Source folders | Any number of folders, each read to a chosen depth (1 = folders directly inside it, 2 = also the folders inside those, up to 6). Rows show the source folder's name in front: `<source>/<path>`. |
 | Frontends | Add or remove columns. Each frontend can also link every system's `media/` folder into a sub-folder (default `MEDIA_FULL`). |
+| Custom sets | A smaller copy of a folder with the games you pick - for example all of GameCube on the network and a few games on the SD card, both called `gamecube`. Built from links, so no game is stored twice; it gets its own cut-down `gamelist.xml`. Existing `<system>-custom` folders can be imported. |
 | Links | **Resync all** makes the mapping folder match the mapping: missing links are made, wrong ones corrected, unused ones removed - nothing else is touched, and frontends never see an empty folder. |
 | Status | Rows are marked *New* (on disk, not mapped yet), *Unmapped*, *Missing* (mapped, gone from disk). Filter by status, search, remove missing rows. Duplicate names for one frontend are highlighted (the first row gets the link). |
 | Schedule | Scan and resync each on their own interval, in minutes, hours or days (scans can add new folders automatically). |
@@ -110,6 +111,36 @@ everything else alone. Only links are ever removed - a real file or folder in th
 reported and kept. When two rows give one frontend the same name, the first row (grid order) gets
 the link and the output says which was skipped. The mapping folder may not be `/`, a top-level
 share folder, inside a source folder, or contain one.
+
+### Custom sets
+
+A custom set is a smaller copy of one ROM folder for one place, made of links to the games you pick,
+so nothing is stored twice. Click **+ Set** next to a folder, pick games (discs of one game, and an
+`.m3u` with the files it lists, are picked together; search, *Picked only*, *Pick shown* / *Clear
+shown*) and **Save set**. The set is its own row right under its folder (`↳ custom set`); map it like
+any row. It can have the same name as the full folder in another place:
+
+```
+retrobat/NETWORK/gamecube  ->  /path/to/roms/gamecube                 (the gamecube row: one link)
+retrobat/SDCARD/gamecube/                                              (the set row: a real folder)
+    Some Game.rvz          ->  /path/to/roms/gamecube/Some Game.rvz
+    media                  ->  /path/to/roms/gamecube/media
+    gamelist.xml              only the picked games (when the folder has a gamelist.xml)
+```
+
+Copying the set's folder (robocopy, rsync) copies the real files through the links. The gamelist is
+written on each resync and marked as romm_tools' own, so a resync only ever replaces or removes that
+one file; any other file in the set's folder is left alone and reported. **Edit games** changes the
+picks; **Remove set** in that dialog removes the row (its folder goes at the next resync). Picks are
+stored as the names of files and folders directly inside the ROM folder, so a game that disappears
+from the folder simply drops out of the set.
+
+**Import -custom folders** turns `<system>-custom` folders (a hand-made smaller copy next to the full
+folder) into custom sets: the set gets the games found in the full folder, matched by name, and the
+`-custom` row's names; the `-custom` row stays, unmapped. A file that differs in size is flagged (the
+full folder's copy is used). A system with games that are only in its `-custom` folder can't be
+imported until you move them into the full folder. The `-custom` folders themselves are never
+deleted - remove them once the sets look right.
 
 ---
 
@@ -235,7 +266,7 @@ All in the app data folder (`/data` in Docker; `CONFIG_DIR` points it elsewhere,
 
 | File | What |
 |---|---|
-| `rom-mapper-mapping.json` | The mapping: frontends (name, media toggle, media location) and rows (folder, one name per frontend) |
+| `rom-mapper-mapping.json` | The mapping: frontends (name, media toggle, media location) and rows (folder, one name per frontend; a custom set's row is `<folder>#set` with its picks in `games`) |
 | `rom-mapper-mapping.json.bak` | The previous version, written on every save |
 | `rom-mapper-state.json` | Source folders, schedule settings (`scan_every` / `scan_unit`, `sync_every` / `sync_unit`; units `minutes`, `hours`, `days`), last scan and last resync |
 | `game-names.json` | Game names: extra gamelist folders (`folders`), games you keep RomM's name for (`ignored`: RomM id -> the gamelist name at the time), the last 20 batches of renames for Undo (`history`) |

@@ -131,6 +131,12 @@ In each cell, type the folder name that frontend should see:
 - `SDCARD/snes` -> a link inside a sub-folder (`<mapping folder>/knulli/SDCARD/snes`).
 - Leave a cell blank for no link. **Double-click** an empty cell to fill in the folder's own name.
 
+**A smaller copy of a system** (for example all of GameCube on the network, a few games on the SD
+card): click **+ Set** next to the folder, pick the games and **Save set**. A *custom set* row
+appears under the folder; give it a name like any row (`SDCARD/gamecube`) and **Save & resync**. It's
+made of links, so no game is stored twice, and it gets a `gamelist.xml` with just those games.
+Already have `<system>-custom` folders? **Import -custom folders** turns them into sets.
+
 Rows are marked *New* (not saved yet), *Unmapped* (no names yet) and *Missing* (the folder is gone
 from disk - its links come back when it does). Use the chips to filter, the search box to find a
 folder, and **Remove missing rows** to tidy up. If two rows give the same name to one frontend,

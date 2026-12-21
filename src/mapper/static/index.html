@@ -105,6 +105,12 @@
   .fe-head input[type=text] { width: 100%; font-size: 12px; }
   .badge { display: inline-block; font-size: 10.5px; font-weight: 500; line-height: 1; border-radius: 6px; padding: 3px 7px;
            margin-left: 6px; border: 1px solid var(--line-strong); background: var(--surface); vertical-align: 1px; }
+  tr.setrow td.folder .name { padding-left: 14px; }
+  .setbtn { padding: 1px 7px; font-size: 11.5px; margin-left: 6px; }
+  .setdlg .glist { max-height: 52vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; margin: 8px 0; }
+  .setdlg .glist label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+  .setdlg .glist label small { color: var(--muted); margin-left: auto; white-space: nowrap; }
+  .setdlg .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .badge.new { color: var(--accent); } .badge.missing { color: var(--danger); } .badge.unmapped { color: var(--muted); }
   .empty { padding: 30px; text-align: center; color: var(--muted); }
   .banner { margin: 8px 20px 0; padding: 8px 12px; border-radius: 6px; background: var(--missing-bg);
@@ -395,6 +401,7 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
   <button id="btnSources" title="Which folders the grid reads, and how deep">Source folders</button>
   <button id="btnRemoveMissing" hidden class="danger">Remove missing rows</button>
   <button id="btnAddFolder">+ Folder</button>
+  <button id="btnImportCustom" title="Turn &lt;system&gt;-custom folders into custom sets">Import -custom folders</button>
   <button id="btnAddFe">+ Frontend</button>
 </div>
 <div class="empty-fe" id="emptyFe" hidden>
@@ -473,6 +480,31 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
     </section>
   </div>
 </main>
+
+<dialog id="setDlg" class="setdlg">
+  <h3 style="margin-top:0" id="setTitle">Custom set</h3>
+  <p class="hint" style="margin:0">Pick the games for a smaller copy of this folder. The set is its own row right under the folder: give it a name in a
+    frontend's column (it can be the same name as the full folder in another place, e.g. <code>SDCARD/gamecube</code> next to
+    <code>NETWORK/gamecube</code>). It's built from links, so no game is stored twice.</p>
+  <div class="bar" style="margin-top:8px"><input type="search" id="setQ" placeholder="Search games" style="flex:1;min-width:180px">
+    <label class="chk-inline"><input type="checkbox" id="setOnly"> Picked only</label>
+    <button type="button" id="setAll">Pick shown</button><button type="button" id="setNone">Clear shown</button></div>
+  <div class="glist" id="setList"></div>
+  <div class="bar"><span id="setCount" class="hint"></span><span style="flex:1"></span>
+    <button type="button" class="danger" id="setDel">Remove set</button>
+    <button type="button" id="setCancel">Cancel</button><button type="button" class="primary" id="setSave">Save set</button></div>
+</dialog>
+
+<dialog id="impDlg" class="setdlg">
+  <h3 style="margin-top:0">Import -custom folders as custom sets</h3>
+  <p class="hint" style="margin:0">Each <code>&lt;system&gt;-custom</code> folder becomes a custom set of <code>&lt;system&gt;</code> with the games
+    found in the full folder, and takes over the -custom row's names. The -custom row stays, unmapped, and the folders on disk aren't
+    touched - delete them yourself once the new sets look right. A system with games that are only in its -custom folder can't be
+    imported until you move those games into the full folder.</p>
+  <div class="glist" id="impList"></div>
+  <div class="bar"><span id="impNote" class="hint"></span><span style="flex:1"></span>
+    <button type="button" id="impCancel">Close</button><button type="button" class="primary" id="impGo">Import selected</button></div>
+</dialog>
 
 <dialog id="outDialog">
   <h3 style="margin-top:0">Last resync output</h3>
@@ -681,8 +713,14 @@ function renderGrid() {
 
   let body = "<tbody>";
   model.rows.forEach((r, ri) => {
-    body += `<tr class="${r.status}" data-ri="${ri}"><td class="folder"><span class="name">${esc(r.folder)}</span>` +
-      (r.status !== "mapped" ? `<span class="badge ${r.status}">${STATUS_LABEL[r.status]}</span>` : "") + `</td>`;
+    const isSet = r.folder.endsWith("#set");
+    const hasSet = !isSet && model.rows.some(x => x.folder === r.folder + "#set");
+    const label = isSet ? `↳ custom set · ${(r.games || []).length} game entr${(r.games || []).length === 1 ? "y" : "ies"}` : esc(r.folder);
+    const setBtn = r.status === "missing" || r.status === "new" ? "" : isSet
+      ? `<button class="setbtn" data-set="${esc(r.folder.slice(0, -4))}" title="Pick the games in this set">Edit games</button>`
+      : hasSet || /-custom$/i.test(r.folder) ? "" : `<button class="setbtn" data-set="${esc(r.folder)}" title="Make a smaller copy of this folder with the games you pick">+ Set</button>`;
+    body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}">${label}</span>` +
+      (r.status !== "mapped" ? `<span class="badge ${r.status}">${STATUS_LABEL[r.status]}</span>` : "") + setBtn + `</td>`;
     fes.forEach((f, fi) => {
       body += `<td><input type="text" data-ri="${ri}" data-fi="${fi}" value="${esc(r.values[fi])}" placeholder="—"></td>`;
     });
@@ -755,13 +793,14 @@ $("grid").addEventListener("change", (e) => { if (e.target.dataset.fi !== undefi
 $("grid").addEventListener("dblclick", (e) => {
   const t = e.target;
   if (t.dataset.fi !== undefined && !t.value) {
-    t.value = model.rows[+t.dataset.ri].folder;
+    t.value = model.rows[+t.dataset.ri].folder.replace(/#set$/, "");
     t.dispatchEvent(new Event("input", { bubbles: true }));
     applyFilter({ recountOnly: true });
   }
 });
 $("grid").addEventListener("click", (e) => {
   const t = e.target.closest("button"); if (!t) return;
+  if (t.dataset.set !== undefined) { openSet(t.dataset.set); return; }
   if (t.dataset.delrow !== undefined) {
     const r = model.rows[+t.dataset.delrow];
     if (r.values.some(v => v) && !confirm(`Remove "${r.folder}" and its mappings?`)) return;
@@ -804,11 +843,108 @@ $("btnRemoveMissing").onclick = () => {
   model.rows = model.rows.filter(r => r.status !== "missing"); setDirty(true); renderGrid();
 };
 
+// ------------------------------------------------------------- custom sets
+
+const setState = { folder: null, games: [], picked: new Set() };
+const fmtSize = (b) => { if (!b) return ""; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (i ? b.toFixed(1) : b) + " " + u[i]; };
+function needsSaved() {
+  if (!dirty) return false;
+  alert("Save your changes in the grid first - the custom set is saved on its own and reloads the grid.");
+  return true;
+}
+async function openSet(folder) {
+  if (needsSaved()) return;
+  let d;
+  try { d = await api("GET", "api/set?folder=" + encodeURIComponent(folder)); } catch (e) { return alert(e.message); }
+  setState.folder = d.folder; setState.games = d.games; setState.named = model.rows.some(x => x.folder === d.folder + "#set" && x.values.some(v => v));
+  setState.picked = new Set(d.games.filter(g => g.picked).map(g => g.entries[0]));
+  $("setTitle").textContent = `Custom set of ${d.folder}`;
+  $("setDel").hidden = !d.exists;
+  $("setQ").value = ""; $("setOnly").checked = false;
+  drawSet();
+  $("setDlg").showModal();
+  if (!d.gamelist) toast("This folder has no gamelist.xml - the set gets none either.", 4000);
+}
+const gkey = (g) => g.entries[0];          // an entry belongs to one game only
+function shownGames() {
+  const q = $("setQ").value.trim().toLowerCase(), only = $("setOnly").checked;
+  return setState.games.filter(g => (!q || g.title.toLowerCase().includes(q) || g.entries.some(e => e.toLowerCase().includes(q))) &&
+    (!only || setState.picked.has(gkey(g))));
+}
+function drawSet() {
+  const list = shownGames();
+  $("setList").innerHTML = list.slice(0, 3000).map((g, i) =>
+    `<label><input type="checkbox" data-g="${esc(gkey(g))}" ${setState.picked.has(gkey(g)) ? "checked" : ""}> <span>${esc(g.title)}` +
+    (g.entries.length > 1 ? ` <span class="hint">(${g.entries.length} files)</span>` : "") +
+    `</span><small>${g.dir ? "folder" : esc(fmtSize(g.size))}</small></label>`).join("") +
+    (list.length > 3000 ? `<div class="hint">${list.length - 3000} more - search to narrow the list</div>` : "") +
+    (!setState.games.length ? `<div class="hint">No games in this folder.</div>` : "");
+  countSet();
+}
+function countSet() {
+  const picked = setState.games.filter(g => setState.picked.has(gkey(g)));
+  const size = picked.reduce((a, g) => a + g.size, 0);
+  $("setCount").textContent = `${picked.length} of ${setState.games.length} games picked${size ? " · " + fmtSize(size) : ""}`;
+}
+$("setList").addEventListener("change", (e) => {
+  const k = e.target.dataset.g; if (k === undefined) return;
+  e.target.checked ? setState.picked.add(k) : setState.picked.delete(k); countSet();
+});
+$("setQ").addEventListener("input", drawSet);
+$("setOnly").addEventListener("change", drawSet);
+$("setAll").onclick = () => { shownGames().forEach(g => setState.picked.add(gkey(g))); drawSet(); };
+$("setNone").onclick = () => { shownGames().forEach(g => setState.picked.delete(gkey(g))); drawSet(); };
+$("setCancel").onclick = () => $("setDlg").close();
+$("setSave").onclick = async () => {
+  const games = setState.games.filter(g => setState.picked.has(gkey(g))).flatMap(g => g.entries);
+  try {
+    await api("PUT", "api/set", { folder: setState.folder, games });
+    $("setDlg").close();
+    toast(setState.named ? "Custom set saved. Resync to update its folder." : "Custom set saved. Give its row a name in a frontend's column, then Save & resync.", 5000);
+    await load();
+  } catch (e) { alert(e.message); }
+};
+$("setDel").onclick = async () => {
+  if (!confirm(`Remove the custom set of ${setState.folder}? Its links go at the next resync; your games aren't touched.`)) return;
+  try { await api("DELETE", "api/set?folder=" + encodeURIComponent(setState.folder)); $("setDlg").close(); toast("Custom set removed."); await load(); }
+  catch (e) { alert(e.message); }
+};
+
+$("btnImportCustom").onclick = async () => {
+  if (needsSaved()) return;
+  let d;
+  try { d = await api("GET", "api/sets/import-custom"); } catch (e) { return alert(e.message); }
+  const rows = d.systems;
+  $("impList").innerHTML = rows.length ? rows.map(c => {
+    const blocked = c.only_custom.length > 0 || c.has_set;
+    const why = c.has_set ? "already has a custom set"
+      : c.only_custom.length ? `${c.only_custom.length} game(s) only in ${esc(c.custom)}: ${esc(c.only_custom.slice(0, 5).join(", "))}${c.only_custom.length > 5 ? "…" : ""}` : "";
+    return `<label><input type="checkbox" data-imp="${esc(c.folder)}" ${blocked ? "disabled" : "checked"}> <span><b>${esc(c.folder)}</b> ← ${esc(c.custom)} · ${c.picked} game entr${c.picked === 1 ? "y" : "ies"}` +
+      (c.different_size.length ? ` <span class="warn" title="${esc(c.different_size.join("\n"))}">· ${c.different_size.length} differ in size (the full folder's copy is used)</span>` : "") +
+      (why ? `<br><span class="bad">${why}</span>` : "") + `</span></label>`;
+  }).join("") : `<div class="hint">No &lt;system&gt;-custom folders found next to a full folder.</div>`;
+  $("impNote").textContent = "";
+  $("impGo").disabled = !rows.some(c => !c.only_custom.length && !c.has_set);
+  $("impDlg").showModal();
+};
+$("impCancel").onclick = () => $("impDlg").close();
+$("impGo").onclick = async () => {
+  const folders = [...document.querySelectorAll("#impList input[data-imp]:checked")].map(x => x.dataset.imp);
+  if (!folders.length) return;
+  try {
+    const r = await api("POST", "api/sets/import-custom", { folders });
+    $("impDlg").close();
+    toast(`Imported ${r.imported.length} custom set(s)` + (r.skipped.length ? `, ${r.skipped.length} skipped` : "") + ". Check them, then Resync.", 6000);
+    await load();
+  } catch (e) { alert(e.message); }
+};
+
 // ------------------------------------------------------------- actions
 
 async function save(resync) {
   const payload = { version: model.version, resync,
-    frontends: model.frontends, rows: model.rows.map(r => ({ folder: r.folder, values: r.values })) };
+    frontends: model.frontends, rows: model.rows.map(r => r.folder.endsWith("#set")
+      ? { folder: r.folder, values: r.values, games: r.games || [] } : { folder: r.folder, values: r.values }) };
   try {
     let res;
     try { res = await api("PUT", "api/mapping", payload); }
