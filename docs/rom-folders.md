@@ -43,7 +43,7 @@ instructions are in the [user guide](user-guide.md).
 | Mapping grid | One row per folder found in your source folders, one column per frontend. Type the name a frontend should see; blank = no link. Double-click an empty cell to use the folder's own name. |
 | Source folders | Any number of folders, each read to a chosen depth (1 = folders directly inside it, 2 = also the folders inside those, up to 6). Rows show the source folder's name in front: `<source>/<path>`. |
 | Frontends | Add or remove columns. Each frontend can also link every system's `media/` folder into a sub-folder (default `MEDIA_FULL`). |
-| Custom sets | A smaller copy of a folder with the games you pick - for example all of GameCube on the network and a few games on the SD card, both called `gamecube`. Built from links, so no game is stored twice; it gets its own cut-down `gamelist.xml`. Existing `<system>-custom` folders can be imported. |
+| Custom sets | A smaller copy of a folder with the games you pick - for example all of GameCube on the network and a few games on the SD card, both called `gamecube`. Built from links, so no game is stored twice; it gets its own cut-down `gamelist.xml`. |
 | Links | **Resync all** makes the mapping folder match the mapping: missing links are made, wrong ones corrected, unused ones removed - nothing else is touched, and frontends never see an empty folder. |
 | Status | Rows are marked *New* (on disk, not mapped yet), *Unmapped*, *Missing* (mapped, gone from disk). Filter by status, search, remove missing rows. Duplicate names for one frontend are highlighted (the first row gets the link). |
 | Schedule | Scan and resync each on their own interval, in minutes, hours or days (scans can add new folders automatically). |
@@ -136,19 +136,6 @@ one file; any other file in the set's folder is left alone and reported. **Edit 
 picks; **Remove set** in that dialog removes the row (its folder goes at the next resync). Picks are
 stored as the names of files and folders directly inside the ROM folder, so a game that disappears
 from the folder simply drops out of the set.
-
-**Import -custom folders** turns `<system>-custom` folders (a hand-made smaller copy next to the full
-folder) into custom sets: the set gets the games found in the full folder, matched by name, and the
-`-custom` row's names; the `-custom` row stays, unmapped. Games are matched by name first; a game
-without a twin is matched by title, ignoring the file type, region and other tags in brackets, a
-moved "The" (`Zelda, The` = `The Zelda`), `&`/`+`/`and`, punctuation and spacing (`Soul Calibur` =
-`Soulcalibur`). A title whose words are all in another one (`Hexen` and `Hexen - Beyond Heretic`, an
-edition or a subtitle) is only suggested, for you to tick or untick; a different number is never a
-match (`Game 2` isn't `Game`). A match always takes the whole game (all its discs and its `.m3u`).
-Covers and notes (`.jpg`, `.png`, `.txt`, `.nfo`...) are ignored. A file that differs in size is
-flagged (the full folder's copy is used). Games with no match keep a system from being imported
-unless you tick *Leave these out of the set* - they stay in the `-custom` folder, which is never
-deleted; remove it yourself once the set looks right.
 
 ---
 
