@@ -12,7 +12,9 @@ folder, a link to the ROM folder's media/, and a gamelist.xml cut down to the pi
 ROM folder has one). Copying the folder (robocopy, rsync) copies the real files through the links.
 
 What's picked is stored as the names of entries directly inside the ROM folder ("Game.rvz",
-"Game (Disc 1).chd", "Game.m3u", "PS3 Game/"). The picker groups the entries of one game (discs,
+"Game (Disc 1).chd", "Game.m3u", "PS3 Game/"). Folders whose name starts with "+" ("+translations",
+"+best") are categories: the games inside them are listed and picked one by one, as
+"+best/Game.squashfs", and the set gets a real "+best" folder holding their links. The picker groups the entries of one game (discs,
 tracks, an .m3u and the files it lists) so picking a game picks all of them.
 
 The generated gamelist.xml carries MARKER, so a resync can tell it from a file someone put there
@@ -32,7 +34,7 @@ CUSTOM_SUFFIX = "-custom"
 
 # "(Disc 1)", "[Disk 2 of 3]", "(CD1)", "(Track 02)", "(Side A)" - parts that differ between the
 # files of one game
-_PART = re.compile(r"\s*[\(\[]\s*(dis[ck]|cd|track|side|tape|part)\s*[\w ]{0,12}[\)\]]", re.I)
+_PART = re.compile(r"\s*[\(\[]\s*(?:dis[ck]|cd|track|side|tape|part)\s*(?:\d{1,2}|[a-d])(?:\s*of\s*\d{1,2})?\s*[\)\]]", re.I)
 _EXTS = {".cue", ".bin", ".img", ".iso", ".chd", ".gdi", ".raw", ".ccd", ".sub", ".m3u", ".zip", ".7z",
          ".rvz", ".wbfs", ".cso", ".pbp", ".ecm", ".ape", ".wav", ".mds", ".mdf", ".toc"}
 
@@ -54,8 +56,33 @@ def skip_entry(name: str) -> bool:
     return n.startswith(".") or n == GAMELIST or n in MEDIA_DIRS
 
 
+def is_category(name: str) -> bool:
+    return name.startswith("+")
+
+
+def safe_entry(entry: str) -> bool:
+    """A picked entry: a name inside the folder, or "<category>/<name>"."""
+    if not isinstance(entry, str) or not entry or entry.startswith("/") or "\\" in entry or "\n" in entry:
+        return False
+    parts = entry.split("/")
+    if len(parts) > 2 or any(p in ("", ".", "..") for p in parts):
+        return False
+    return len(parts) == 1 or is_category(parts[0])
+
+
 def entries(folder: str) -> list:
-    """[(name, is_dir, size)] directly inside a ROM folder, skipping media, gamelists and hidden ones."""
+    """[(name, is_dir, size)] directly inside a ROM folder, skipping media, gamelists and hidden ones;
+    the entries of a "+category" folder are listed instead of the folder, as "+category/<name>"."""
+    out = []
+    for name, is_dir, size in _entries(folder):
+        if is_dir and is_category(name):
+            out += [(f"{name}/{n}", d, s) for n, d, s in _entries(os.path.join(folder, name))]
+        else:
+            out.append((name, is_dir, size))
+    return out
+
+
+def _entries(folder: str) -> list:
     out = []
     try:
         with os.scandir(folder) as it:
@@ -111,9 +138,10 @@ def games(folder: str) -> list:
     groups: dict = {}
     order = []
     for name, is_dir, size in items:
-        key = _title(name, is_dir).casefold()
+        cat, _, base = name.rpartition("/")
+        key = (cat + "/" + _title(base, is_dir)).casefold()
         if key not in groups:
-            groups[key] = {"title": _title(name, is_dir), "entries": [], "size": 0, "dir": is_dir}
+            groups[key] = {"title": _title(base, is_dir), "category": cat, "entries": [], "size": 0, "dir": is_dir}
             order.append(key)
         g = groups[key]
         g["entries"].append(name)
@@ -124,13 +152,15 @@ def games(folder: str) -> list:
         g = groups[key]
         for name in list(g["entries"]):
             if name.lower().endswith(".m3u"):
+                cat = g["category"]
                 for part in _m3u_parts(os.path.join(folder, name)):
+                    part = f"{cat}/{part}" if cat else part
                     if part in g["entries"]:
                         continue
                     if part in names or os.path.lexists(os.path.join(folder, part)):
                         g["entries"].append(part)
                         g["size"] += sizes.get(part, 0)
-                        other = groups.get(_title(part, False).casefold())
+                        other = groups.get((cat + "/" + _title(part.rpartition("/")[2], False)).casefold())
                         if other is not None and other is not g and part in other["entries"]:
                             other["entries"].remove(part)
                             other["size"] -= sizes.get(part, 0)
@@ -151,8 +181,9 @@ def gamelist_text(folder: str, picked) -> str | None:
     for el in list(root):
         if el.tag not in ("game", "folder"):
             continue
-        rel = clean_path(el.findtext("path") or "")
-        if not rel or rel.split("/", 1)[0].casefold() not in keep:
+        rel = clean_path(el.findtext("path") or "").casefold()
+        parts = rel.split("/")
+        if not rel or not any("/".join(parts[:i]) in keep for i in range(1, min(len(parts), 2) + 1)):
             root.remove(el)
     root.insert(0, ET.Comment(f" {MARKER} "))
     ET.indent(tree, space="\t")
@@ -204,8 +235,9 @@ class Matcher:
         self.by_stem, self.by_norm, self.by_compact, self.by_token = {}, {}, {}, {}
         self.tokens = {}
         for m in self.candidates:
-            n = norm_title(m)
-            self.by_stem.setdefault(_stem(m).casefold(), []).append(m)
+            base = m.rpartition("/")[2]                   # a "+category/" in front isn't part of the title
+            n = norm_title(base)
+            self.by_stem.setdefault(_stem(base).casefold(), []).append(m)
             self.by_norm.setdefault(n, []).append(m)
             self.by_compact.setdefault(n.replace(" ", ""), []).append(m)
             toks = {t for t in n.split() if t not in _STOP}
@@ -214,12 +246,15 @@ class Matcher:
                 self.by_token.setdefault(t, []).append(m)
 
     def match(self, name: str) -> tuple:
-        def tag_score(m):
-            a, b = _tags(name), _tags(m)
-            return sum(1 for t in a if t in b) + (1 if os.path.splitext(m)[1].casefold() == os.path.splitext(name)[1].casefold() else 0)
+        cat, _, base = name.rpartition("/")
 
-        n = norm_title(name)
-        hits = self.by_stem.get(_stem(name).casefold()) or self.by_norm.get(n) or \
+        def tag_score(m):
+            a, b = _tags(base), _tags(m)
+            return (sum(1 for t in a if t in b) + (1 if os.path.splitext(m)[1].casefold() == os.path.splitext(base)[1].casefold() else 0)
+                    + (2 if m.rpartition("/")[0] == cat else 0))
+
+        n = norm_title(base)
+        hits = self.by_stem.get(_stem(base).casefold()) or self.by_norm.get(n) or \
             (self.by_compact.get(n.replace(" ", "")) if n else None)
         if hits:
             return "auto", max(hits, key=tag_score)
@@ -280,6 +315,8 @@ def compare_custom(base: str, custom: str) -> dict:
             ignored.append(name)
             continue
         hit = full.get(name.casefold())
+        if hit is None and "/" in name:         # a game moved out of (or into) a category
+            hit = next((v for k, v in full.items() if k.rpartition("/")[2] == name.rpartition("/")[2].casefold()), None)
         if hit is not None:
             take(hit[0])
             if not is_dir and not hit[1] and hit[2] != size:

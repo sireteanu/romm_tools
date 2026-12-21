@@ -117,7 +117,9 @@ share folder, inside a source folder, or contain one.
 A custom set is a smaller copy of one ROM folder for one place, made of links to the games you pick,
 so nothing is stored twice. Click **+ Set** next to a folder, pick games (discs of one game, and an
 `.m3u` with the files it lists, are picked together; search, *Picked only*, *Pick shown* / *Clear
-shown*) and **Save set**. The set is its own row right under its folder (`↳ custom set`); map it like
+shown*) and **Save set**. Folders whose name starts with `+` (`+translations`, `+best`) are
+categories: their games are listed one by one (shown as `+best / Game`), and the set gets a real
+`+best` folder with links to just the picked ones. The set is its own row right under its folder (`↳ custom set`); map it like
 any row. It can have the same name as the full folder in another place:
 
 ```

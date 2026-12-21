@@ -267,7 +267,7 @@ def validate_mapping(m):
         if err := bad_path_part(sets.base_of(folder), allow_slash=True):
             errors.append(f"Folder '{folder}' {err}.")
         for g in r.get("games") or [] if sets.is_set(folder) else []:
-            if not isinstance(g, str) or not g or "/" in g or "\\" in g or g in (".", "..") or "\n" in g:
+            if not sets.safe_entry(g):
                 errors.append(f"Custom set of '{sets.base_of(folder)}': '{g}' isn't a name inside the folder.")
         if folder in seen:
             errors.append(f"Folder '{folder}' appears twice.")
@@ -869,8 +869,8 @@ def api_set_put(body: Any = Body(None)):
     key, path = _base_row_path(body.get("folder"))
     if not path:
         return jsonify({"error": f"Folder not found: {body.get('folder')}"}, 404)
-    have = {n for n, _, _ in sets.entries(path)}
-    games = sorted({g for g in body.get("games") or [] if isinstance(g, str) and g in have}, key=str.casefold)
+    games = sorted({g for g in body.get("games") or []
+                    if sets.safe_entry(g) and os.path.lexists(os.path.join(path, g))}, key=str.casefold)
     sources = get_sources()
     with csv_lock:
         m = parse_mapping(read_raw())

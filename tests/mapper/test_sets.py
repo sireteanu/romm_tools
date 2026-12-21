@@ -33,11 +33,12 @@ def gc_folder(env):
 
 def test_games_group_discs_and_m3u_and_skip_media(tmp_path):
     d = str(tmp_path)
-    for n in ("A (Disc 1).chd", "A (Disc 2).chd", "B.m3u", ".hidden/B1.chd", "C.zip", "media/x.png", "gamelist.xml"):
+    for n in ("A (Disc 1).chd", "A (Disc 2).chd", "D (CD DOS).zip", "D (Floppy DOS).zip", "B.m3u", ".hidden/B1.chd", "C.zip", "media/x.png", "gamelist.xml"):
         put(d, n)
     put(d, "B.m3u", ".hidden/B1.chd\n")
     g = {x["title"]: x["entries"] for x in sets.games(d)}
-    assert g == {"A": ["A (Disc 1).chd", "A (Disc 2).chd"], "B": ["B.m3u", ".hidden"], "C": ["C.zip"]}
+    assert g == {"A": ["A (Disc 1).chd", "A (Disc 2).chd"], "B": ["B.m3u", ".hidden"], "C": ["C.zip"],
+                 "D (CD DOS)": ["D (CD DOS).zip"], "D (Floppy DOS)": ["D (Floppy DOS).zip"]}
 
 
 def test_a_set_is_a_real_folder_of_links_next_to_the_full_folder(env):
@@ -184,3 +185,38 @@ def test_import_uses_fuzzy_matches_whole_games_and_asks_about_the_rest(env):
     games = {x["folder"]: x for x in state(c)["rows"]}["roms/gamecube#set"]["games"]
     assert games == ["Disney-Pixar The Incredibles (USA).rvz", "Metroid Prime (USA).rvz", "Tales (USA) (Disc 1).rvz",
                      "Tales (USA) (Disc 2).rvz", "Tales (USA).m3u"]                 # whole game: both discs
+
+
+def test_games_inside_plus_folders_are_picked_one_by_one(env):
+    sv = os.path.join(env.roms, "scummvm")
+    for n in ("+best/Blade Runner (CD Windows).squashfs", "+best/Beneath a Steel Sky (CD DOS).squashfs",
+              "+kids/Putt-Putt (DOS).squashfs", "Loose Game.squashfs"):
+        put(sv, n)
+    put(sv, "gamelist.xml", '<gameList><game><path>./+best/Blade Runner (CD Windows).squashfs</path><name>BR</name></game>'
+                            '<game><path>./+kids/Putt-Putt (DOS).squashfs</path><name>PP</name></game></gameList>')
+    server, c = env.start()
+    save(c, {"roms/scummvm": ["NETWORK/scummvm"]}, frontends=[fe("retrobat")])
+    picker = c.get("/api/set?folder=roms/scummvm").get_json()["games"]
+    assert [(g["category"], g["title"]) for g in picker] == [
+        ("+best", "Beneath a Steel Sky (CD DOS)"), ("+best", "Blade Runner (CD Windows)"), ("+kids", "Putt-Putt (DOS)"),
+        ("", "Loose Game")]
+    r = c.put("/api/set", json={"folder": "roms/scummvm", "games": ["+best/Blade Runner (CD Windows).squashfs", "../x/y", "+best/../../z"]})
+    assert r.get_json()["games"] == 1
+    save(c, {"roms/scummvm": ["NETWORK/scummvm"], "roms/scummvm#set": ["DRIVE/scummvm"]})
+    assert server.run_sync("t")["ok"]
+    best = os.path.join(env.dest, "retrobat", "DRIVE", "scummvm", "+best")
+    assert os.path.isdir(best) and not os.path.islink(best)
+    assert os.listdir(best) == ["Blade Runner (CD Windows).squashfs"]
+    text = open(os.path.join(env.dest, "retrobat", "DRIVE", "scummvm", "gamelist.xml")).read()
+    assert "Blade Runner" in text and "Putt-Putt" not in text
+
+
+def test_custom_categories_match_game_by_game(env):
+    for base in ("scummvm", "scummvm-custom"):
+        put(os.path.join(env.roms, base), "+best/Blade Runner (CD Windows).squashfs")
+    put(os.path.join(env.roms, "scummvm"), "+best/Other.squashfs")
+    put(os.path.join(env.roms, "scummvm-custom"), "+kids/Blade Runner (CD Windows).squashfs")   # moved category
+    server, c = env.start()
+    save(c, {"roms/scummvm-custom": ["DRIVE/scummvm"]}, frontends=[fe("retrobat")])
+    prev = c.get("/api/sets/import-custom").get_json()["systems"][0]
+    assert prev["only_custom"] == [] and prev["picked"] == 1

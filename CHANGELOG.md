@@ -9,6 +9,17 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.6] - 2026-12-21
+
+### Improved
+- **Custom sets can pick games inside `+` folders.** Folders like `+best` or `+translations` are categories: the
+  picker lists the games inside them one by one, and the set gets its own `+best` folder with just the picked ones.
+  Import -custom folders matches those games one by one too.
+
+### Fixed
+- **"(CD DOS)" or "(CD Windows)" in a name is no longer taken for a disc number**, so two editions of a game stay two
+  games in the picker. "(CD 1)", "(Disc 2)" and "(Disc 1 of 3)" still group a game's discs.
+
 ## [2.2.5] - 2026-12-21
 
 ### Fixed
