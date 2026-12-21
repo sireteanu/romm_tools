@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.11] - 2026-12-21
+
+### New
+- **Frontends inside a folder:** a frontend's name can contain `/` (`retrobat/sdcard`,
+  `retrobat/usb`), so each place gets its own column and total while the links stay under one folder.
+
 ## [2.2.10] - 2026-12-21
 
 ### New
