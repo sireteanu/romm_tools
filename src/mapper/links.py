@@ -83,11 +83,14 @@ def desired_links(mapping: dict, dest: str, resolve) -> tuple:
 
 
 def desired(mapping: dict, dest: str, resolve) -> tuple:
-    """-> ({link path: target}, {generated file path: text}, [notes])."""
+    """-> ({link path: target}, {generated file path: text}, [notes]).
+    A name inside another row's name ("TurboGrafx-16/CD" under "TurboGrafx-16") makes the outer
+    folder a real folder with one link per entry, so the inner row's folder can sit inside it."""
     want: dict = {}
     files: dict = {}
     notes: list = []
-    taken: set = set()          # link paths and set folders already given to a row
+    claims: list = []
+    taken: set = set()          # link paths already given to a row
     fes = mapping["frontends"]
     for row in mapping["rows"]:
         key = row["folder"]
@@ -102,21 +105,11 @@ def desired(mapping: dict, dest: str, resolve) -> tuple:
             if not name:
                 continue
             link = os.path.join(dest, fe["name"], *name.split("/"))
-            if link in taken or any(link.startswith(t + "/") or t.startswith(link + "/") for t in taken):
+            if link in taken:
                 notes.append(f"{fe['name']}/{name}: already given to another folder - {key} skipped")
             else:
                 taken.add(link)
-                if is_set:
-                    for g in picked:
-                        want[os.path.join(link, *g.split("/"))] = os.path.join(src, *g.split("/"))
-                    if os.path.isdir(os.path.join(src, "media")):
-                        want[os.path.join(link, "media")] = os.path.join(src, "media")
-                    if text is not None:
-                        files[os.path.join(link, sets.GAMELIST)] = text
-                    if not picked:
-                        notes.append(f"{fe['name']}/{name}: the custom set of {sets.base_of(key)} has no games yet")
-                else:
-                    want[link] = src
+                claims.append((link, key, fe, name, src, is_set, picked, text))
             if fe.get("media_toggle") == "1":
                 media = os.path.join(src, "media")
                 if os.path.isdir(media):
@@ -127,6 +120,31 @@ def desired(mapping: dict, dest: str, resolve) -> tuple:
                         else os.path.join(dest, fe["name"], *loc.split("/"))
                     mlink = os.path.join(base, *rel.split("/"), "media")
                     want.setdefault(mlink, media)
+    for link, key, fe, name, src, is_set, picked, text in claims:
+        inner = [t for t in taken if t.startswith(link + "/")]
+        if not is_set and not inner:
+            want[link] = src
+            continue
+        if is_set:
+            entries = picked
+        else:
+            try:
+                entries = sorted(os.listdir(src))
+            except OSError:
+                entries = []
+        for g in entries:
+            p = os.path.join(link, *g.split("/"))
+            if any(p == t or t.startswith(p + "/") or p.startswith(t + "/") for t in inner):
+                notes.append(f"{fe['name']}/{name}/{g}: a folder of another row is there - skipped")
+                continue
+            want[p] = os.path.join(src, *g.split("/"))
+        if is_set:
+            if os.path.isdir(os.path.join(src, "media")) and os.path.join(link, "media") not in taken:
+                want[os.path.join(link, "media")] = os.path.join(src, "media")
+            if text is not None:
+                files[os.path.join(link, sets.GAMELIST)] = text
+            if not picked:
+                notes.append(f"{fe['name']}/{name}: the custom set of {sets.base_of(key)} has no games yet")
     return want, files, notes
 
 
@@ -147,6 +165,33 @@ def _clear_link_parents(path: str, dest: str, want: dict, res: dict) -> None:
             return
         if not os.path.lexists(p):
             return
+
+
+def _only_stale_links(folder: str, want: dict, files: dict) -> bool:
+    """True when the folder holds nothing but links nobody wants and our own gamelists."""
+    for root, dirs, names in os.walk(folder):
+        for name in dirs + names:
+            p = os.path.join(root, name)
+            if os.path.islink(p):
+                if p in want:
+                    return False
+            elif name in names and not (name == sets.GAMELIST and sets.is_ours(p) and p not in files):
+                return False
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+    return True
+
+
+def _remove_tree_of_links(folder: str) -> int:
+    """Remove the links, our gamelists and then the folders (checked by _only_stale_links first)."""
+    n = 0
+    for root, dirs, names in os.walk(folder, topdown=False):
+        for name in dirs + names:
+            p = os.path.join(root, name)
+            if os.path.islink(p) or name in names:
+                os.remove(p)
+                n += 1
+        os.rmdir(root)
+    return n
 
 
 def apply(want: dict, dest: str, files: dict | None = None) -> dict:
@@ -183,6 +228,11 @@ def apply(want: dict, dest: str, files: dict | None = None) -> dict:
                 os.remove(link)
                 _symlink(target, link, owner)
                 res["updated"] += 1
+            elif os.path.isdir(link) and _only_stale_links(link, want, files):
+                n = _remove_tree_of_links(link)      # was a folder of per-entry links; now one link again
+                res["removed"] += n
+                _symlink(target, link, owner)
+                res["created"] += 1
             elif os.path.lexists(link):
                 res["problems"].append(f"{os.path.relpath(link, dest)}: a real file or folder is in the way - left alone")
             else:

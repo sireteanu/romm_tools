@@ -234,3 +234,23 @@ def test_frontends_can_share_one_media_folder(env):
     assert env.link("retrobat", "MEDIA_FULL", "psx", "media") == os.path.join(env.roms, "psx", "media")
     bad = save(c, {}, frontends=[fe("x", media=True, location="/../etc")])
     assert bad.status_code == 400
+
+
+def test_a_name_inside_another_rows_name_becomes_a_subfolder(env):
+    make_dirs(env.roms, "pcengine", "pcenginecd")
+    for n in ("a.pce", "b.pce"):
+        open(os.path.join(env.roms, "pcengine", n), "w").close()
+    open(os.path.join(env.roms, "pcenginecd", "c.cue"), "w").close()
+    server, c = env.start()
+    save(c, {"roms/pcengine": ["TurboGrafx-16"], "roms/pcenginecd": ["TurboGrafx-16/CD"]},
+         frontends=[fe("zyperos")])
+    out = server.run_sync("t")["output"]
+    tg = os.path.join(env.dest, "zyperos", "TurboGrafx-16")
+    assert os.path.isdir(tg) and not os.path.islink(tg)
+    assert os.path.islink(os.path.join(tg, "a.pce")) and os.path.islink(os.path.join(tg, "b.pce"))
+    assert os.readlink(os.path.join(tg, "CD")) == os.path.join(env.roms, "pcenginecd")
+    assert "already given" not in out
+    # back to a plain folder link once the inner row goes
+    save(c, {"roms/pcengine": ["TurboGrafx-16"]}, frontends=[fe("zyperos")])
+    server.run_sync("t2")
+    assert os.readlink(tg) == os.path.join(env.roms, "pcengine")

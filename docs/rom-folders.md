@@ -109,7 +109,9 @@ A resync compares what should exist with what does: it creates missing links, co
 point elsewhere, removes links no row wants any more (and folders left empty), and leaves
 everything else alone. Only links are ever removed - a real file or folder in the mapping folder is
 reported and kept. When two rows give one frontend the same name, the first row (grid order) gets
-the link and the output says which was skipped. The mapping folder may not be `/`, a top-level
+the link and the output says which was skipped. A name inside another row's name is fine
+(`TurboGrafx-16` for pcengine, `TurboGrafx-16/CD` for pcenginecd): the outer folder becomes a real
+folder with one link per file, and the inner row's link sits in it. The mapping folder may not be `/`, a top-level
 share folder, inside a source folder, or contain one.
 
 ### Custom sets

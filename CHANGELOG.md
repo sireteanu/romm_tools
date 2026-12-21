@@ -9,6 +9,13 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.10] - 2026-12-21
+
+### New
+- **Folders inside folders:** a row's name can sit inside another row's name (`TurboGrafx-16/CD`
+  under `TurboGrafx-16`). The outer folder becomes a real folder with one link per file, and goes
+  back to a single link when nothing is inside it any more.
+
 ## [2.2.9] - 2026-12-21
 
 ### New
