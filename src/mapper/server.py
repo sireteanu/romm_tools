@@ -796,7 +796,7 @@ def scheduler_loop():
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})  # a new version shows on the next visit
 
 
 @app.get("/api/state")

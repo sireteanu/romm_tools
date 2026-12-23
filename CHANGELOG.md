@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.14] - 2026-12-23
+
+### Fixed
+- The ROM folders page could stay on the old version after an update until a hard refresh: it's no
+  longer cached.
+
 ## [2.2.13] - 2026-12-23
 
 ### New
