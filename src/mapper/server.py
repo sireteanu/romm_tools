@@ -958,41 +958,51 @@ def _games_sig(r) -> str:
 
 
 def run_sizes(only_new=False):
-    """Size of every row, mapped or not (a custom set counts only its picked games). A full run
-    reads the whole library, so it runs only when asked; `only_new` sizes just the rows without a
-    size yet (and sets whose games changed) and keeps the rest. The answer is kept in the state file."""
+    """Size of every row, mapped or not (a custom set counts only its picked games). The folder's
+    own media/ is sized on its own (`media`): it's copied by the media job, and some collections keep
+    their games in it (media/roms). A full run reads the whole library, so it runs only when asked;
+    `only_new` sizes just the rows without a size yet (and sets whose games changed) and keeps the
+    rest. The answer is kept in the state file."""
     started = time.time()
     with csv_lock:
         m = parse_mapping(read_raw())
     sources = get_sources()
     prev = (load_state().get("sizes") or {}) if only_new else {}
     old_rows, old_sigs = prev.get("rows") or {}, prev.get("sigs") or {}
-    todo, out, sigs = [], {}, {}
+    old_media = prev.get("media")                       # None: sized before media was counted
+    todo, out, sigs, media = [], {}, {}, {}
     for r in m["rows"]:
         key = full_key(r["folder"], sources)
         if sets.is_set(key):
             sigs[key] = _games_sig(r)
-        if only_new and key in old_rows and (not sets.is_set(key) or old_sigs.get(key) == sigs[key]):
+        keep = only_new and key in old_rows and (not sets.is_set(key) or old_sigs.get(key) == sigs[key])
+        if keep:
             out[key] = old_rows[key]
-        else:
-            todo.append((key, r))
-    sizes_progress.update(done=0, total=len(todo), current="")
-    for key, r in todo:
+            if old_media is not None and key in old_media:
+                media[key] = old_media[key]
+        todo.append((key, r, keep))
+    work = [t for t in todo if not t[2] or (old_media is None and not sets.is_set(t[0]))]
+    sizes_progress.update(done=0, total=len(work), current="")
+    for key, r, keep in work:
         sizes_progress["current"] = key
         path = key_path(key, sources)
         if path and os.path.isdir(path):
             if sets.is_set(key):
                 out[key] = sum(entry_bytes(os.path.join(path, *g.split("/"))) for g in r.get("games") or [])
             else:
-                out[key] = folder_bytes(path)
+                if not keep:
+                    out[key] = folder_bytes(path)
+                mdir = os.path.join(path, "media")
+                if os.path.isdir(mdir) and not os.path.islink(mdir):
+                    media[key] = folder_bytes(mdir, skip_top=())
         sizes_progress["done"] += 1
-    if only_new and not todo:
+    if only_new and not work:
         return prev
     took = round(time.time() - started, 1)
     result = {"at": prev.get("at") if only_new else now_iso(), "seconds": prev.get("seconds", took) if only_new else took,
-              "rows": out, "sigs": sigs}
+              "rows": out, "sigs": sigs, "media": media}
     update_state(sizes=result)
-    log(f"Space calculated for {len(todo)} folder(s) in {took}s" + (" (new ones only)" if only_new else ""))
+    log(f"Space calculated for {len(work)} folder(s) in {took}s" + (" (new ones only)" if only_new else ""))
     return result
 
 
