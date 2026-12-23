@@ -53,6 +53,7 @@ class Env:
             sys.modules.pop(mod, None)
         server = importlib.import_module("src.mapper.server")
         server.ROMM_BACKGROUND = False      # answer with the RomM data straight away (see test_romm)
+        server.SIZE_AFTER_SAVE = False      # tests call run_sizes themselves
         return server, FlaskLikeClient(server.app)
 
     def link(self, *parts):

@@ -500,8 +500,11 @@ select option, select optgroup { background: var(--panel); color: var(--text); }
   <h3 style="margin-top:0">Space</h3>
   <p class="hint" style="margin:0">What each place needs: the folders mapped into it, added up per frontend and per first part of the name
     (<code>SDCARD/snes</code> counts toward <code>SDCARD</code>). A custom set counts only its picked games; media folders aren't counted.
-    Type a place's size to see what's left. Calculating reads the whole library, so it only runs when you click it.</p>
+    Type a place's size to see what's left. Every folder is sized, mapped or not. <b>Calculate sizes</b> reads the whole library, so it only
+    runs when you click it; <b>Size new folders</b> reads only folders without a size yet (and custom sets whose games changed) - this also
+    runs on its own after a save.</p>
   <div class="bar" style="margin-top:8px"><button type="button" class="primary" id="spaceCalc">Calculate sizes</button>
+    <button type="button" id="spaceNew">Size new folders</button>
     <span id="spaceInfo" class="hint"></span></div>
   <div class="glist" id="spaceList" style="padding:0"></div>
   <div class="bar"><span class="hint">Sizes in GB (1 GB = 1,000,000,000 bytes, as drives are sold).</span><span style="flex:1"></span>
@@ -920,17 +923,23 @@ function drawSpace() {
 function spaceInfo(d) {
   $("spaceInfo").textContent = d?.running ? `Calculating… ${d.progress.done} of ${d.progress.total} folders` :
     space.at ? `Calculated ${ago(space.at)} (took ${space.seconds}s). Changes since then aren't counted until you calculate again.` : "";
-  $("spaceCalc").disabled = !!d?.running;
+  $("spaceCalc").disabled = $("spaceNew").disabled = !!d?.running;
 }
 $("btnSpace").onclick = async () => { const d = await loadSpace(); spaceInfo(d); drawSpace(); $("spaceDlg").showModal(); };
 $("spaceClose").onclick = () => $("spaceDlg").close();
-$("spaceCalc").onclick = async () => {
-  try { await api("POST", "api/sizes"); } catch (e) { return alert(e.message); }
+function watchSizes() {
   const poll = setInterval(async () => {
-    const d = await loadSpace(); spaceInfo(d);
-    if (d && !d.running) { clearInterval(poll); drawSpace(); renderGrid(); }
+    const d = await loadSpace();
+    if ($("spaceDlg").open) spaceInfo(d);
+    if (d && !d.running) { clearInterval(poll); if ($("spaceDlg").open) drawSpace(); renderGrid(); }
   }, 1500);
-};
+}
+async function startSizes(onlyNew) {
+  try { await api("POST", onlyNew ? "api/sizes?new=1" : "api/sizes"); } catch (e) { return alert(e.message); }
+  watchSizes();
+}
+$("spaceCalc").onclick = () => startSizes(false);
+$("spaceNew").onclick = () => startSizes(true);
 $("spaceList").addEventListener("change", async (e) => {
   const k = e.target.dataset.cap; if (k === undefined) return;
   const v = parseFloat(e.target.value);
@@ -995,7 +1004,7 @@ $("setCancel").onclick = () => $("setDlg").close();
 $("setSave").onclick = async () => {
   const games = setState.games.filter(g => setState.picked.has(gkey(g))).flatMap(g => g.entries);
   try {
-    await api("PUT", "api/set", { folder: setState.folder, games });
+    const sres = await api("PUT", "api/set", { folder: setState.folder, games });
     $("setDlg").close();
     toast(setState.named ? "Custom set saved. Resync to update its folder." : "Custom set saved. Give its row a name in a frontend's column, then Save & resync.", 5000);
     await load();
@@ -1025,6 +1034,7 @@ async function save(resync) {
     setDirty(false);
     await load();
     if (res.sync_started) watchSync();
+    if (res.sizing_started) watchSizes();
   } catch (e) {
     alert(e.message + (e.data?.details ? "\n\n• " + e.data.details.join("\n• ") : ""));
   }

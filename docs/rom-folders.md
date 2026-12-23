@@ -145,9 +145,11 @@ from the folder simply drops out of the set.
 and per first part of the name (`SDCARD/snes` counts toward `SDCARD`, a name without `/` toward *top
 level*). A custom set counts only its picked games; a folder's own `media/` isn't counted (it's copied
 by its own job). Type a place's size in GB to see how much is left or how much it's over. **Calculate
-sizes** reads every mapped folder, so it runs only when you click it (the disks wake up); the answer
-and the sizes you typed are kept in `rom-mapper-state.json` (`sizes`, `capacities`), and each row
-shows its size in the grid. Changes made since aren't counted until you calculate again.
+sizes** reads every folder, mapped or not, so it runs only when you click it (the disks wake up).
+**Size new folders** reads only folders that have no size yet and custom sets whose games changed;
+it also runs on its own after each save once sizes were calculated. The answer and the sizes you
+typed are kept in `rom-mapper-state.json` (`sizes`, `capacities`), and each row shows its size in
+the grid. Files added to an already-sized folder aren't counted until you calculate again.
 
 ---
 

@@ -834,7 +834,8 @@ def api_save(body: Any = Body(None)):
     log(f"Mapping saved: {len(m['rows'])} folders × {len(m['frontends'])} frontends")
 
     synced = start_sync_async("after save") if body.get("resync") else False
-    return jsonify({"ok": True, "version": version, "sync_started": synced})
+    sizing = size_new_after_change()
+    return jsonify({"ok": True, "version": version, "sync_started": synced, "sizing_started": sizing})
 
 
 # ---------------------------------------------------------------- custom sets
@@ -890,7 +891,8 @@ def api_set_put(body: Any = Body(None)):
         row["games"] = games
         version = write_mapping(m)
     log(f"Custom set of {key}: {len(games)} entries")
-    return jsonify({"ok": True, "version": version, "games": len(games)})
+    sizing = size_new_after_change()
+    return jsonify({"ok": True, "version": version, "games": len(games), "sizing_started": sizing})
 
 
 @app.delete("/api/set")
@@ -912,6 +914,7 @@ def api_set_delete(folder: str = ""):
 
 sizes_lock = threading.Lock()
 sizes_progress = {"done": 0, "total": 0, "current": ""}
+SIZE_AFTER_SAVE = True       # tests turn it off to call run_sizes directly
 
 
 def folder_bytes(path, skip_top=("media",)):
@@ -950,18 +953,31 @@ def entry_bytes(path):
         return 0
 
 
-def run_sizes():
-    """Size of every mapped row (a custom set counts only its picked games). Reads the whole
-    library, so it runs only when asked; the answer is kept in the state file."""
+def _games_sig(r) -> str:
+    return hashlib.sha1("\n".join(sorted(r.get("games") or [])).encode("utf-8")).hexdigest()[:12]
+
+
+def run_sizes(only_new=False):
+    """Size of every row, mapped or not (a custom set counts only its picked games). A full run
+    reads the whole library, so it runs only when asked; `only_new` sizes just the rows without a
+    size yet (and sets whose games changed) and keeps the rest. The answer is kept in the state file."""
     started = time.time()
     with csv_lock:
         m = parse_mapping(read_raw())
     sources = get_sources()
-    rows = [r for r in m["rows"] if any((v or "").strip() for v in r["values"])]
-    sizes_progress.update(done=0, total=len(rows), current="")
-    out = {}
-    for r in rows:
+    prev = (load_state().get("sizes") or {}) if only_new else {}
+    old_rows, old_sigs = prev.get("rows") or {}, prev.get("sigs") or {}
+    todo, out, sigs = [], {}, {}
+    for r in m["rows"]:
         key = full_key(r["folder"], sources)
+        if sets.is_set(key):
+            sigs[key] = _games_sig(r)
+        if only_new and key in old_rows and (not sets.is_set(key) or old_sigs.get(key) == sigs[key]):
+            out[key] = old_rows[key]
+        else:
+            todo.append((key, r))
+    sizes_progress.update(done=0, total=len(todo), current="")
+    for key, r in todo:
         sizes_progress["current"] = key
         path = key_path(key, sources)
         if path and os.path.isdir(path):
@@ -970,26 +986,44 @@ def run_sizes():
             else:
                 out[key] = folder_bytes(path)
         sizes_progress["done"] += 1
-    result = {"at": now_iso(), "seconds": round(time.time() - started, 1), "rows": out}
+    if only_new and not todo:
+        return prev
+    took = round(time.time() - started, 1)
+    result = {"at": prev.get("at") if only_new else now_iso(), "seconds": prev.get("seconds", took) if only_new else took,
+              "rows": out, "sigs": sigs}
     update_state(sizes=result)
-    log(f"Space calculated for {len(out)} folders in {result['seconds']}s")
+    log(f"Space calculated for {len(todo)} folder(s) in {took}s" + (" (new ones only)" if only_new else ""))
     return result
 
 
-@app.post("/api/sizes")
-def api_sizes_start():
+def start_sizes(only_new=False) -> bool:
+    """Run run_sizes in the background; False if one is already running."""
     if not sizes_lock.acquire(blocking=False):
-        return jsonify({"error": "Already calculating."}, 409)
+        return False
 
     def worker():
         try:
-            run_sizes()
+            run_sizes(only_new)
         except Exception as e:  # noqa: BLE001
             log(f"Space calculation failed: {e}")
         finally:
             sizes_lock.release()
 
     threading.Thread(target=worker, daemon=True).start()
+    return True
+
+
+def size_new_after_change() -> bool:
+    """After a save: size rows that have no size yet - only once sizes were ever calculated."""
+    if not SIZE_AFTER_SAVE or not load_state().get("sizes"):
+        return False
+    return start_sizes(only_new=True)
+
+
+@app.post("/api/sizes")
+def api_sizes_start(new: int = 0):
+    if not start_sizes(only_new=bool(new)):
+        return jsonify({"error": "Already calculating."}, 409)
     return jsonify({"ok": True})
 
 
