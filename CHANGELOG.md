@@ -9,6 +9,17 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.13] - 2026-12-23
+
+### New
+- **Grouped columns:** `retrobat/sdcard`, `retrobat/usb`, ... collapse into one column that shows which
+  places each folder is in, with each place's folders and size in the header, and a **Not in retrobat**
+  filter.
+
+### Fixed
+- **Space:** a folder's `media/` is now sized too, on its own. Collections that keep their games in
+  `media/roms` (like the WinUAE ones) showed only their small config files.
+
 ## [2.2.12] - 2026-12-22
 
 ### Improved

@@ -149,7 +149,15 @@ sizes** reads every folder, mapped or not, so it runs only when you click it (th
 **Size new folders** reads only folders that have no size yet and custom sets whose games changed;
 it also runs on its own after each save once sizes were calculated. The answer and the sizes you
 typed are kept in `rom-mapper-state.json` (`sizes`, `capacities`), and each row shows its size in
-the grid. Files added to an already-sized folder aren't counted until you calculate again.
+the grid. Files added to an already-sized folder aren't counted until you calculate again. A folder's own `media/` is sized on
+its own and shown as "· media N GB" (it's copied by the media job; some collections keep their games
+in `media/roms`); a column with **link media/ folders** adds it to its total as "+ N GB media".
+
+**Grouped columns:** columns named `<group>/<place>` (`retrobat/sdcard`, `retrobat/usb`, ...) can be
+collapsed into one column (**◂ Collapse retrobat** above the first of them). The collapsed column shows
+which places each folder is in - or "not in retrobat" in red - and its header lists the folders and
+size of each place. The **Not in retrobat** filter shows only folders that aren't in any of them (a
+folder whose custom set is in one counts as in). The browser remembers which groups are collapsed.
 
 ---
 

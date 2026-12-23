@@ -185,3 +185,21 @@ def test_space_sizes_unmapped_folders_and_only_new_ones_on_request(env):
     rows = server.run_sizes(only_new=True)["rows"]
     assert "roms/gamecube#set" in rows and rows["roms/snes"] == first
     assert server.run_sizes()["rows"]["roms/snes"] == first + 100
+
+
+def test_space_sizes_a_folders_media_on_its_own(env):
+    make_dirs(env.roms, "amiga")
+    os.makedirs(os.path.join(env.roms, "amiga", "media", "roms"))
+    with open(os.path.join(env.roms, "amiga", "a.uae"), "w") as f:
+        f.write("x" * 10)
+    with open(os.path.join(env.roms, "amiga", "media", "roms", "a.hdf"), "w") as f:
+        f.write("x" * 1000)
+    server, c = env.start()
+    save(c, {"roms/amiga": ["amiga"]}, frontends=[fe("rgs")])
+    res = server.run_sizes()
+    assert res["media"]["roms/amiga"] == 1000
+    assert res["rows"]["roms/amiga"] < 1000
+    # sizes from before media was counted: a "new only" run fills in the media
+    st = server.load_state()["sizes"]; st.pop("media")
+    server.update_state(sizes=st)
+    assert server.run_sizes(only_new=True)["media"]["roms/amiga"] == 1000

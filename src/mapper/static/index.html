@@ -106,6 +106,11 @@
   .badge { display: inline-block; font-size: 10.5px; font-weight: 500; line-height: 1; border-radius: 6px; padding: 3px 7px;
            margin-left: 6px; border: 1px solid var(--line-strong); background: var(--surface); vertical-align: 1px; }
   tr.setrow td.folder .name { padding-left: 14px; }
+  .fe-group-bar { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+  .fe-group-bar button { padding: 1px 7px; font-size: 11.5px; }
+  .fe-group-lines { font-size: 11.5px; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 500; line-height: 1.45; }
+  td.grpcell { font-size: 12.5px; color: var(--muted); max-width: 220px; }
+  td.grpcell.none { color: var(--danger); }
   .fe-total { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 12px; }
   .setbtn { padding: 1px 7px; font-size: 11.5px; margin-left: 6px; }
   .setdlg .glist { max-height: 52vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; margin: 8px 0; }
@@ -705,9 +710,24 @@ async function loadActivity() {
 function renderGrid() {
   const fes = model.frontends;
   $("emptyFe").hidden = fes.length > 0; $("gridHint").hidden = fes.length === 0;
+  const groups = feGroups();
+  const cols = gridColumns(groups);
   let head = `<thead><tr><th class="folder">Folder</th>`;
-  fes.forEach((f, i) => {
-    head += `<th><div class="fe-head">
+  cols.forEach(c => {
+    if (c.group) {
+      head += `<th><div class="fe-head">
+        <div class="fe-group-bar"><b>${esc(c.group)}</b> <span class="hint">${groups[c.group].length} columns</span>
+          <button type="button" data-togglegroup="${esc(c.group)}" title="Show each column again">▸ Expand</button></div>
+        <div class="fe-total hint" data-grouptotal="${esc(c.group)}"></div>
+        <div class="fe-group-lines" data-grouplines="${esc(c.group)}"></div>
+      </div></th>`;
+      return;
+    }
+    const i = c.fe, f = fes[i];
+    const g = groupOf(f.name, groups);
+    const groupBtn = g && groups[g][0] === i
+      ? `<div class="fe-group-bar"><button type="button" data-togglegroup="${esc(g)}" title="Show the ${esc(g)} columns as one: which of them each folder is in">◂ Collapse ${esc(g)}</button></div>` : "";
+    head += `<th><div class="fe-head">${groupBtn}
       <div class="row"><input type="text" class="fe-name" data-fe="${i}" data-k="name" value="${esc(f.name)}" title="Frontend / output folder name">
         <button class="icon" data-delfe="${i}" title="Remove this frontend column">✕</button></div>
       <label><input type="checkbox" data-fe="${i}" data-k="media_toggle" ${f.media_toggle === "1" ? "checked" : ""}> link media/ folders</label>
@@ -725,11 +745,19 @@ function renderGrid() {
     const setBtn = r.status === "missing" || r.status === "new" ? "" : isSet
       ? `<button class="setbtn" data-set="${esc(r.folder.slice(0, -4))}" title="Pick the games in this set">Edit games</button>`
       : hasSet ? "" : `<button class="setbtn" data-set="${esc(r.folder)}" title="Make a smaller copy of this folder with the games you pick">+ Set</button>`;
-    const sz = space.rows && space.rows[r.folder] != null ? `<span class="hint" style="margin-left:6px">${fmtGB(space.rows[r.folder])}</span>` : "";
+    const mb = space.media ? space.media[r.folder] : null;
+    const sz = space.rows && space.rows[r.folder] != null ? `<span class="hint" style="margin-left:6px" title="${mb != null ? "The folder without its media/ folder, then media/ (copied by the media job)" : "Size of the folder"}">${fmtGB(space.rows[r.folder])}${mb != null ? ` · media ${fmtGB(mb)}` : ""}</span>` : "";
     body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}">${label}</span>${sz}` +
       (r.status !== "mapped" ? `<span class="badge ${r.status}">${STATUS_LABEL[r.status]}</span>` : "") + setBtn + `</td>`;
-    fes.forEach((f, fi) => {
-      body += `<td><input type="text" data-ri="${ri}" data-fi="${fi}" value="${esc(r.values[fi])}" placeholder="—"></td>`;
+    cols.forEach(c => {
+      if (c.group) {
+        const where = groupPlaces(r, c.group, groups);
+        body += where.length ? `<td class="grpcell">${where.map(esc).join("<br>")}</td>`
+          : `<td class="grpcell none" title="Not in any ${esc(c.group)} column${isSet ? "" : " (nor its custom set)"}">not in ${esc(c.group)}</td>`;
+      } else {
+        const fi = c.fe;
+        body += `<td><input type="text" data-ri="${ri}" data-fi="${fi}" value="${esc(r.values[fi])}" placeholder="—"></td>`;
+      }
     });
     body += `<td><button class="icon" data-delrow="${ri}" title="Remove this row from the mapping">✕</button></td></tr>`;
   });
@@ -742,42 +770,103 @@ function renderGrid() {
 }
 
 // the size of everything a frontend's column links to (from the last Space calculation)
+function feStats(i) {
+  const f = model.frontends[i];
+  const seen = new Set(); let bytes = 0, media = 0, n = 0, unknown = 0;
+  model.rows.forEach(r => {
+    const v = (r.values[i] || "").trim(); if (!v || seen.has(v.toLowerCase())) return;
+    seen.add(v.toLowerCase()); n++;
+    const b = space.rows ? space.rows[r.folder] : null;
+    if (b == null) unknown++; else bytes += b;
+    if (f.media_toggle === "1" && space.media && space.media[r.folder] != null) media += space.media[r.folder];
+  });
+  return { n, bytes, media, unknown };
+}
+function statsText(t) {
+  return `${t.n} folder${t.n === 1 ? "" : "s"}` + (space.rows
+    ? ` · ${fmtGB(t.bytes)}${t.media ? ` + ${fmtGB(t.media)} media` : ""}${t.unknown ? ` + ${t.unknown} not sized` : ""}` : "");
+}
 function updateTotals() {
   model.frontends.forEach((f, i) => {
     const el = document.querySelector(`[data-fetotal="${i}"]`); if (!el) return;
-    const seen = new Set(); let bytes = 0, n = 0, unknown = 0;
-    model.rows.forEach(r => {
-      const v = (r.values[i] || "").trim(); if (!v || seen.has(v.toLowerCase())) return;
-      seen.add(v.toLowerCase()); n++;
-      const b = space.rows ? space.rows[r.folder] : null;
-      if (b == null) unknown++; else bytes += b;
-    });
-    if (!n) { el.textContent = ""; return; }
+    const t = feStats(i);
+    if (!t.n) { el.textContent = ""; return; }
     const cap = space.caps[f.name + "/(top level)"];
-    let txt = `${n} folder${n === 1 ? "" : "s"}`;
+    let txt = statsText(t);
     if (space.rows) {
-      txt += ` · ${fmtGB(bytes)}${unknown ? ` + ${unknown} not sized` : ""}`;
-      if (cap) txt += bytes > cap * 1e9 ? ` · ${fmtGB(bytes - cap * 1e9)} over ${cap} GB` : ` · ${fmtGB(cap * 1e9 - bytes)} free of ${cap} GB`;
+      if (cap) txt += t.bytes > cap * 1e9 ? ` · ${fmtGB(t.bytes - cap * 1e9)} over ${cap} GB` : ` · ${fmtGB(cap * 1e9 - t.bytes)} free of ${cap} GB`;
     } else txt += " · Space → Calculate sizes";
     el.textContent = txt;
-    el.classList.toggle("bad", !!(space.rows && cap && bytes > cap * 1e9));
+    el.classList.toggle("bad", !!(space.rows && cap && t.bytes > cap * 1e9));
   });
+  const groups = feGroups();
+  Object.entries(groups).forEach(([g, members]) => {
+    const tot = document.querySelector(`[data-grouptotal="${CSS.escape(g)}"]`); if (!tot) return;
+    const all = { n: 0, bytes: 0, media: 0, unknown: 0 };
+    const lines = members.map(i => {
+      const t = feStats(i);
+      all.n += t.n; all.bytes += t.bytes; all.unknown += t.unknown;
+      all.media = Math.max(all.media, t.media);     // the group's columns usually share one media folder
+      const f = model.frontends[i], cap = space.caps[f.name + "/(top level)"];
+      const over = space.rows && cap && t.bytes > cap * 1e9;
+      return `<div${over ? ' class="bad"' : ""}>${esc(f.name.slice(g.length + 1))}: ${t.n ? esc(statsText(t)) : "empty"}${cap && space.rows ? ` · ${over ? fmtGB(t.bytes - cap * 1e9) + " over" : fmtGB(cap * 1e9 - t.bytes) + " free"}` : ""}</div>`;
+    });
+    tot.textContent = statsText(all);
+    document.querySelector(`[data-grouplines="${CSS.escape(g)}"]`).innerHTML = lines.join("");
+  });
+}
+
+// Frontends named "<group>/<place>" (retrobat/sdcard, retrobat/usb...) form a group that can be shown as one column.
+function feGroups() {
+  const out = {};
+  model.frontends.forEach((f, i) => { const k = f.name.includes("/") ? f.name.split("/")[0] : null; if (k) (out[k] ??= []).push(i); });
+  Object.keys(out).forEach(k => { if (out[k].length < 2) delete out[k]; });
+  return out;
+}
+const groupOf = (name, groups) => { const k = name.includes("/") ? name.split("/")[0] : null; return k && groups[k] ? k : null; };
+function collapsedGroups() { try { return JSON.parse(localStorage.getItem("rt-fe-collapsed") || "[]"); } catch { return []; } }
+function setCollapsed(g, on) {
+  const c = new Set(collapsedGroups()); on ? c.add(g) : c.delete(g);
+  try { localStorage.setItem("rt-fe-collapsed", JSON.stringify([...c])); } catch {}
+}
+function gridColumns(groups) {
+  const col = new Set(collapsedGroups()), cols = [], done = new Set();
+  model.frontends.forEach((f, i) => {
+    const g = groupOf(f.name, groups);
+    if (g && col.has(g)) { if (!done.has(g)) { done.add(g); cols.push({ group: g }); } }
+    else cols.push({ fe: i });
+  });
+  return cols;
+}
+// the group's places a folder is in - its custom set (or the folder its set belongs to) counts too
+function groupPlaces(r, g, groups) {
+  const twin = r.folder.endsWith("#set") ? r.folder.slice(0, -4) : r.folder + "#set";
+  const other = model.rows.find(x => x.folder === twin);
+  const out = [];
+  groups[g].forEach(i => {
+    const place = model.frontends[i].name.slice(g.length + 1);
+    const v = (r.values[i] || "").trim(), ov = other ? (other.values[i] || "").trim() : "";
+    if (v) out.push(`${place}: ${v}`);
+    else if (ov) out.push(`${place}: ${ov} (${other.folder.endsWith("#set") ? "set" : "full folder"})`);
+  });
+  return out;
 }
 
 // two rows giving the same name to one frontend: only the first gets the link
 function markDuplicates() {
-  const inputs = document.querySelectorAll("#grid tbody input[data-fi]");
-  const seen = {};
-  let n = 0;
-  inputs.forEach(inp => {
-    inp.classList.remove("dup"); inp.removeAttribute("title");
-    const v = inp.value.trim(); if (!v) return;
-    const key = inp.dataset.fi + "\u0000" + v.toLowerCase();
-    if (key in seen) {
-      inp.classList.add("dup"); n++;
-      inp.title = `Also given to ${model.rows[seen[key]].folder} above - only the first row gets this link`;
-    } else seen[key] = +inp.dataset.ri;
+  const seen = {}, dups = {};
+  model.rows.forEach((r, ri) => r.values.forEach((v, fi) => {
+    v = (v || "").trim(); if (!v) return;
+    const key = fi + "\u0000" + v.toLowerCase();
+    if (key in seen) dups[ri + ":" + fi] = seen[key]; else seen[key] = ri;
+  }));
+  document.querySelectorAll("#grid tbody input[data-fi]").forEach(inp => {
+    const d = dups[inp.dataset.ri + ":" + inp.dataset.fi];
+    inp.classList.toggle("dup", d !== undefined);
+    if (d !== undefined) inp.title = `Also given to ${model.rows[d].folder} above - only the first row gets this link`;
+    else inp.removeAttribute("title");
   });
+  const n = Object.keys(dups).length;
   $("dupNote").hidden = !n;
   $("dupNote").textContent = n ? `⚠ ${n} duplicate name${n > 1 ? "s" : ""} (orange) - only the first row gets the link` : "";
 }
@@ -790,15 +879,22 @@ function rowStatus(r) {
 function applyFilter({ recountOnly = false } = {}) {
   const q = $("search").value.trim().toLowerCase();
   const counts = { all: 0, mapped: 0, unmapped: 0, new: 0, missing: 0 };
+  const groups = feGroups(), gnames = Object.keys(groups);
+  if (filter.startsWith("not:") && !groups[filter.slice(4)]) filter = "all";
+  gnames.forEach(g => counts["not:" + g] = 0);
   document.querySelectorAll("#grid tbody tr[data-ri]").forEach(tr => {
     const r = model.rows[+tr.dataset.ri];
     const st = rowStatus(r);
     counts.all++; counts[st]++;
+    const notIn = gnames.filter(g => st !== "missing" && !groupPlaces(r, g, groups).length);
+    notIn.forEach(g => counts["not:" + g]++);
     const matchQ = !q || r.folder.toLowerCase().includes(q) || r.values.some(v => v.toLowerCase().includes(q));
-    if (!recountOnly) tr.hidden = !(matchQ && (filter === "all" || filter === st));
+    const matchF = filter === "all" || filter === st || (filter.startsWith("not:") && notIn.includes(filter.slice(4)));
+    if (!recountOnly) tr.hidden = !(matchQ && matchF);
   });
   $("filters").innerHTML = ["all", "mapped", "unmapped", "new", "missing"].map(k =>
-    `<button class="chip ${filter === k ? "active" : ""}" data-filter="${k}">${k === "all" ? "All" : STATUS_LABEL[k]} ${counts[k]}</button>`).join("");
+    `<button class="chip ${filter === k ? "active" : ""}" data-filter="${k}">${k === "all" ? "All" : STATUS_LABEL[k]} ${counts[k]}</button>`).join("") +
+    gnames.map(g => `<button class="chip ${filter === "not:" + g ? "active" : ""}" data-filter="not:${esc(g)}" title="Folders that aren't in any ${esc(g)} column (a folder whose custom set is in one counts as in)">Not in ${esc(g)} ${counts["not:" + g]}</button>`).join("");
   $("btnRemoveMissing").hidden = counts.missing === 0;
 }
 
@@ -837,6 +933,9 @@ $("grid").addEventListener("click", (e) => {
     const r = model.rows[+t.dataset.delrow];
     if (r.values.some(v => v) && !confirm(`Remove "${r.folder}" and its mappings?`)) return;
     model.rows.splice(+t.dataset.delrow, 1); setDirty(true); renderGrid();
+  } else if (t.closest && t.closest("[data-togglegroup]")) {
+    const g = t.closest("[data-togglegroup]").dataset.togglegroup;
+    setCollapsed(g, !collapsedGroups().includes(g)); renderGrid();
   } else if (t.dataset.delfe !== undefined) {
     const i = +t.dataset.delfe;
     if (!confirm(`Remove the "${model.frontends[i].name}" column and all its mappings?`)) return;
@@ -877,12 +976,13 @@ $("btnRemoveMissing").onclick = () => {
 
 // ------------------------------------------------------------- space
 
-var space = { rows: null, at: null, caps: {} };   // var: the grid may draw before this line runs
+var space = { rows: null, media: {}, at: null, caps: {} };   // var: the grid may draw before this line runs
 const fmtGB = (b) => b >= 1e9 ? (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(0) + " MB" : b ? "<1 MB" : "0";
 async function loadSpace() {
   const d = await api("GET", "api/sizes").catch(() => null);
   if (!d) return null;
-  space = { rows: d.sizes ? d.sizes.rows : null, at: d.sizes ? d.sizes.at : null, seconds: d.sizes?.seconds, caps: d.capacities || {} };
+  space = { rows: d.sizes ? d.sizes.rows : null, media: (d.sizes && d.sizes.media) || {}, at: d.sizes ? d.sizes.at : null,
+            seconds: d.sizes?.seconds, caps: d.capacities || {} };
   return d;
 }
 function spaceTotals() {
