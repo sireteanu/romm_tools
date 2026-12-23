@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.12] - 2026-12-22
+
+### Improved
+- **Space:** every folder gets a size, mapped or not. **Size new folders** sizes only folders without
+  a size yet (and custom sets whose games changed) in seconds, and runs on its own after a save.
+
 ## [2.2.11] - 2026-12-21
 
 ### New

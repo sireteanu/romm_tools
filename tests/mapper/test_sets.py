@@ -1,7 +1,7 @@
 """Custom sets: a smaller copy of a system for one place, made of links to the picked games."""
 import os
 
-from conftest import fe, save, state
+from conftest import fe, make_dirs, save, state
 
 from src.mapper import sets
 
@@ -166,3 +166,22 @@ def test_space_counts_folders_without_media_and_sets_by_their_picks(env):
     r = c.put("/api/capacities", json={"retrobat/SDCARD": "512", "retrobat/NETWORK": "", "x": "-1"}).get_json()
     assert r["capacities"] == {"retrobat/SDCARD": 512.0}
     assert c.get("/api/sizes").get_json()["capacities"] == {"retrobat/SDCARD": 512.0}
+
+
+def test_space_sizes_unmapped_folders_and_only_new_ones_on_request(env):
+    gc = gc_folder(env)
+    make_dirs(env.roms, "snes")
+    with open(os.path.join(env.roms, "snes", "a.sfc"), "w") as f:
+        f.write("x" * 500)
+    server, c = env.start()
+    save(c, {"roms/gamecube": ["gamecube"]}, frontends=[fe("rgs")])
+    rows = server.run_sizes()["rows"]
+    first = rows["roms/snes"]
+    assert first >= 500                                      # not mapped, still sized
+    # a new set and a changed folder: only the set is new, the folder keeps its old size
+    c.put("/api/set", json={"folder": "roms/gamecube", "games": [sorted(os.listdir(gc))[0]]})
+    with open(os.path.join(env.roms, "snes", "b.sfc"), "w") as f:
+        f.write("x" * 100)
+    rows = server.run_sizes(only_new=True)["rows"]
+    assert "roms/gamecube#set" in rows and rows["roms/snes"] == first
+    assert server.run_sizes()["rows"]["roms/snes"] == first + 100
