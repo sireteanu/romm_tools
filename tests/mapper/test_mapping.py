@@ -269,3 +269,20 @@ def test_frontends_can_be_folders_inside_one_folder(env):
     assert os.readlink(os.path.join(rb, "sdcard", "snes")) == os.path.join(env.roms, "snes")
     assert os.readlink(os.path.join(rb, "usb", "gba")) == os.path.join(env.roms, "gba")
     assert os.readlink(os.path.join(rb, "media", "snes", "media")) == os.path.join(env.roms, "snes", "media")
+
+
+def test_disk_images_are_rows_mapped_as_links_to_the_file(env):
+    make_dirs(env.roms, "snes")
+    img = os.path.join(env.roms, "segaer-retrobat.vhdx")
+    with open(img, "w") as f:
+        f.write("x" * 50)
+    server, c = env.start()
+    st = c.get("/api/state").json()
+    row = next(r for r in st["rows"] if r["folder"] == "roms/segaer-retrobat.vhdx")
+    assert row.get("image") and row["status"] == "new"
+    save(c, {"roms/segaer-retrobat.vhdx": ["segaer"], "roms/snes": ["snes"]}, frontends=[fe("retrobat/usb")])
+    server.run_sync("t")
+    link = os.path.join(env.dest, "retrobat", "usb", "segaer.vhdx")
+    assert os.readlink(link) == img
+    assert server.run_sizes()["rows"]["roms/segaer-retrobat.vhdx"] == 50
+    assert c.put("/api/set", json={"folder": "roms/segaer-retrobat.vhdx", "games": []}).status_code >= 400

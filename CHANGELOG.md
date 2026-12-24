@@ -9,6 +9,13 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.15] - 2026-12-24
+
+### New
+- **Disk images:** `.vhdx` files in a source folder are rows you can map like folders; the column
+  gets a link `<name>.vhdx` to the image, which RetroBat Folder Switcher (1.11) mirrors out as the
+  folder `<name>`.
+
 ## [2.2.14] - 2026-12-23
 
 ### Fixed

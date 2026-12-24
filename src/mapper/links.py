@@ -95,8 +95,22 @@ def desired(mapping: dict, dest: str, resolve) -> tuple:
     for row in mapping["rows"]:
         key = row["folder"]
         src = resolve(sets.base_of(key))
-        if not src or not os.path.isdir(src):
+        image = sets.is_image(key)
+        if not src or not (os.path.isfile(src) if image else os.path.isdir(src)):
             continue                                   # missing on disk: its links wait for it
+        if image:
+            # a disk image: one link to the file, named <name>.vhdx (no media, no custom set)
+            for fe, raw in zip(fes, row["values"]):
+                name = (raw or "").strip()
+                if not name:
+                    continue
+                link = os.path.join(dest, fe["name"], *sets.image_link_name(name, key).split("/"))
+                if link in taken:
+                    notes.append(f"{fe['name']}/{name}: already given to another folder - {key} skipped")
+                    continue
+                taken.add(link)
+                want[link] = src
+            continue
         is_set = sets.is_set(key)
         picked = [g for g in row.get("games") or [] if os.path.lexists(os.path.join(src, g))] if is_set else []
         text = sets.gamelist_text(src, picked) if is_set else None

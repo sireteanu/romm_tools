@@ -153,6 +153,12 @@ the grid. Files added to an already-sized folder aren't counted until you calcul
 its own and shown as "· media N GB" (it's copied by the media job; some collections keep their games
 in `media/roms`); a column with **link media/ folders** adds it to its total as "+ N GB media".
 
+**Disk images:** a `.vhdx` (or `.vhd`) file in a source folder is a row too (💿). Give it a name in a
+column (`segaer`) and the column gets a link `segaer.vhdx` to the image. RetroBat Folder Switcher's
+sync mounts images it finds in its input and mirrors their contents into a folder of that name, so
+the device ends up with a normal `segaer` folder. Images have no custom sets and no media links; their
+size is the file's size. RomM never sees them.
+
 **Grouped columns:** columns named `<group>/<place>` (`retrobat/sdcard`, `retrobat/usb`, ...) can be
 collapsed into one column (**◂ Collapse retrobat** above the first of them). The collapsed column shows
 which places each folder is in - or "not in retrobat" in red - and its header lists the folders and
