@@ -382,7 +382,12 @@ def _list_source_folders(sources):
                 if e.name.startswith(".") or e.name.lower() in SKIP_DIRS:
                     continue
                 try:
-                    if e.is_symlink() or not e.is_dir():
+                    if e.is_symlink():
+                        continue
+                    if not e.is_dir():
+                        # disk images (.vhdx) are rows too: mapped as a link to the file
+                        if sets.is_image(e.name) and e.is_file():
+                            out.append(f"{src['label']}/{rel}/{e.name}" if rel else f"{src['label']}/{e.name}")
                         continue
                 except OSError:
                     continue
@@ -415,7 +420,9 @@ def build_view():
         if sets.is_set(r["folder"]):
             r["set_of"] = sets.base_of(r["folder"])
             r["games"] = r.get("games") or []
-        if not disk_error and not (path and os.path.isdir(path)):
+        if sets.is_image(r["folder"]):
+            r["image"] = True
+        if not disk_error and not (path and (os.path.isfile(path) if sets.is_image(r["folder"]) else os.path.isdir(path))):
             r["status"] = "missing"
         elif any(r["values"]):
             r["status"] = "mapped"
@@ -423,7 +430,10 @@ def build_view():
             r["status"] = "unmapped"
     for name in disk:
         if name not in in_mapping and not bad_path_part(name, allow_slash=True):
-            m["rows"].append({"folder": name, "values": [""] * len(m["frontends"]), "status": "new"})
+            row = {"folder": name, "values": [""] * len(m["frontends"]), "status": "new"}
+            if sets.is_image(name):
+                row["image"] = True
+            m["rows"].append(row)
 
     return {
         **m,
@@ -459,7 +469,7 @@ def run_scan(trigger):
         unsupported = [d for d in disk if bad_path_part(d, allow_slash=True)]
         new = [d for d in disk if d not in in_mapping and d not in unsupported]
         missing = [r["folder"] for r in m["rows"]
-                   if not os.path.isdir(key_path(r["folder"], sources) or "/nonexistent")]
+                   if not os.path.exists(key_path(r["folder"], sources) or "/nonexistent")]
 
         added = 0
         if new and settings["auto_add_new"]:
@@ -981,12 +991,15 @@ def run_sizes(only_new=False):
             if old_media is not None and key in old_media:
                 media[key] = old_media[key]
         todo.append((key, r, keep))
-    work = [t for t in todo if not t[2] or (old_media is None and not sets.is_set(t[0]))]
+    work = [t for t in todo if not t[2] or (old_media is None and not sets.is_set(t[0]) and not sets.is_image(t[0]))]
     sizes_progress.update(done=0, total=len(work), current="")
     for key, r, keep in work:
         sizes_progress["current"] = key
         path = key_path(key, sources)
-        if path and os.path.isdir(path):
+        if path and sets.is_image(key):
+            if not keep and os.path.isfile(path):
+                out[key] = entry_bytes(path)       # a disk image: its file size
+        elif path and os.path.isdir(path):
             if sets.is_set(key):
                 out[key] = sum(entry_bytes(os.path.join(path, *g.split("/"))) for g in r.get("games") or [])
             else:

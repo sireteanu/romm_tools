@@ -742,12 +742,13 @@ function renderGrid() {
     const isSet = r.folder.endsWith("#set");
     const hasSet = !isSet && model.rows.some(x => x.folder === r.folder + "#set");
     const label = isSet ? `↳ custom set · ${(r.games || []).length} game entr${(r.games || []).length === 1 ? "y" : "ies"}` : esc(r.folder);
-    const setBtn = r.status === "missing" || r.status === "new" ? "" : isSet
+    const isImg = /\.vhdx?$/i.test(r.folder);
+    const setBtn = r.status === "missing" || r.status === "new" || isImg ? "" : isSet
       ? `<button class="setbtn" data-set="${esc(r.folder.slice(0, -4))}" title="Pick the games in this set">Edit games</button>`
       : hasSet ? "" : `<button class="setbtn" data-set="${esc(r.folder)}" title="Make a smaller copy of this folder with the games you pick">+ Set</button>`;
     const mb = space.media ? space.media[r.folder] : null;
     const sz = space.rows && space.rows[r.folder] != null ? `<span class="hint" style="margin-left:6px" title="${mb != null ? "The folder without its media/ folder, then media/ (copied by the media job)" : "Size of the folder"}">${fmtGB(space.rows[r.folder])}${mb != null ? ` · media ${fmtGB(mb)}` : ""}</span>` : "";
-    body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}">${label}</span>${sz}` +
+    body += `<tr class="${r.status}${isSet ? " setrow" : ""}" data-ri="${ri}"><td class="folder"><span class="name" title="${esc(r.folder)}${isImg ? " - a disk image: the column gets a link to it, and RetroBat Folder Switcher mirrors its contents into a folder of the name you give" : ""}">${isImg ? "💿 " : ""}${label}</span>${sz}` +
       (r.status !== "mapped" ? `<span class="badge ${r.status}">${STATUS_LABEL[r.status]}</span>` : "") + setBtn + `</td>`;
     cols.forEach(c => {
       if (c.group) {

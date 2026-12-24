@@ -38,6 +38,21 @@ _EXTS = {".cue", ".bin", ".img", ".iso", ".chd", ".gdi", ".raw", ".ccd", ".sub",
          ".rvz", ".wbfs", ".cso", ".pbp", ".ecm", ".ape", ".wav", ".mds", ".mdf", ".toc"}
 
 
+IMAGE_EXTS = (".vhdx", ".vhd")
+
+
+def is_image(key: str) -> bool:
+    """A disk image row (roms/segaer-retrobat.vhdx): a file, mapped as a link to the image itself.
+    RetroBat Folder Switcher mounts it and mirrors its contents into a folder of the mapped name."""
+    return (key or "").lower().endswith(IMAGE_EXTS)
+
+
+def image_link_name(name: str, key: str) -> str:
+    """The link's file name: the mapped name plus the image's extension (segaer -> segaer.vhdx)."""
+    ext = os.path.splitext(key)[1].lower()
+    return name if name.lower().endswith(IMAGE_EXTS) else name + ext
+
+
 def is_set(key: str) -> bool:
     return key.endswith(SUFFIX)
 
