@@ -9,6 +9,12 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.16] - 2026-12-24
+
+### Fixed
+- **Space:** rows saved while a size calculation was running were left without a size; they're now
+  sized as soon as that run ends.
+
 ## [2.2.15] - 2026-12-24
 
 ### New
