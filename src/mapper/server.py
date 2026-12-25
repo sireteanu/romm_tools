@@ -1019,6 +1019,9 @@ def run_sizes(only_new=False):
     return result
 
 
+_sizes_pending = {"new": False}   # a "new folders" run asked for while another run was going
+
+
 def start_sizes(only_new=False) -> bool:
     """Run run_sizes in the background; False if one is already running."""
     if not sizes_lock.acquire(blocking=False):
@@ -1027,6 +1030,10 @@ def start_sizes(only_new=False) -> bool:
     def worker():
         try:
             run_sizes(only_new)
+            # rows saved while this run was going: size them now instead of waiting for the next save
+            while _sizes_pending["new"]:
+                _sizes_pending["new"] = False
+                run_sizes(True)
         except Exception as e:  # noqa: BLE001
             log(f"Space calculation failed: {e}")
         finally:
@@ -1040,7 +1047,10 @@ def size_new_after_change() -> bool:
     """After a save: size rows that have no size yet - only once sizes were ever calculated."""
     if not SIZE_AFTER_SAVE or not load_state().get("sizes"):
         return False
-    return start_sizes(only_new=True)
+    if start_sizes(only_new=True):
+        return True
+    _sizes_pending["new"] = True       # a run is going: it sizes these rows when it ends
+    return True
 
 
 @app.post("/api/sizes")
