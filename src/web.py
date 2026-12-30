@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from .sync_state import STATE
 
 STATIC_DIR = Path(__file__).parent / "web_static"
-VALID_DECISIONS = {"approve", "reject", "local", "romm", "both", "restore"}
+VALID_DECISIONS = {"approve", "reject", "local", "romm", "both", "restore", "use", "discard"}
 
 
 class Decision(BaseModel):
@@ -233,6 +233,10 @@ def create_app(cfg) -> FastAPI:
         if action.kind == "conflict":
             if decision not in ("local", "romm", "both"):
                 return False, "Conflicts must be resolved with local, romm or both."
+            return SyncEngine().execute(action, choice=decision)
+        if action.kind == "syncthing_copy":
+            if decision not in ("use", "discard"):
+                return False, "Choose whether to use this copy or discard it."
             return SyncEngine().execute(action, choice=decision)
         if decision == "restore" and action.kind in ("delete_romm", "delete_local"):
             return SyncEngine().execute(action, choice="restore")

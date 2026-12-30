@@ -491,6 +491,13 @@ async def upload(kind: str, request: Request, rom_id: int, device_id: Optional[s
                         updated_at=now().isoformat(), origin_device_id=device_id, emulator=emulator or same["emulator"])
             S.device_sync[(device_id, same["id"])] = same["updated_at"]
             return same
+    same = next((i for i in S.assets[kind] if kind == "states" and i["rom_id"] == rom_id and i["file_name"] == name), None)
+    if same is not None:   # RomM keeps one state per name: an upload replaces its content and emulator
+        S.blobs[f"{kind}:{same['id']}"] = data
+        same.update(file_size_bytes=len(data), updated_at=now().isoformat(), emulator=emulator)
+        if device_id:
+            same["origin_device_id"] = device_id
+        return same
     item = S.add_asset(kind, rom_id, name, data, with_screenshot="screenshotFile" in form)
     item["emulator"] = emulator
     if slot and kind == "saves":

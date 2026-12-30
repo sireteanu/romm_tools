@@ -76,6 +76,10 @@ and tests create real symlinks - run the tests on Linux (CI: `.github/workflows/
   `Game.sav`; downloads follow the folder's style (Platforms → Options → Save names, stored as
   `folder_save_names` in settings.json), updates keep RomM's name. Grout is a folder mode like `cloud`
   (`grout_folders`). States and other save types are never renamed.
+- Core folders (`src/cores.py`): files in `<system>/libretro.<core>/` or `<system>/<core name>/` belong to the
+  system. Get the system folder with `LibraryScanner.system_dir`, never `path.parent`; put downloads where
+  `SyncEngine.place` says. RomM keeps one state per file name: the newest copy syncs, another core's asks.
+- No sync history + different content always asks (never newer-wins).
 - Standalone emulators (`src/emusaves.py`): per-game units -> RomM saves (PPSSPP as RomM's
   `PSP-<folder>.zip`), shared cards -> RomM memory cards; baseline keys `emu:<folder id>:<name>`;
   deletions are not carried over for these units.

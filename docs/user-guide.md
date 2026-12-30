@@ -54,7 +54,8 @@ that changed meanwhile - for that a token also needs `devices.read` and `devices
 ## 3. Your saves and states folders
 
 Save sync expects one subfolder per system (`snes`, `gba`, `Nintendo 64`, ...) in your saves and
-states folders - RetroArch's *Sort saves/states by content directory*. If they're in one folder,
+states folders - RetroArch's *Sort saves/states by content directory*. Core folders inside a system
+(RetroBat's `snes/libretro.snes9x`, RetroArch's *sort by core*) work too. If they're in one folder,
 use `ALL_SYNC_FOLDER` instead (see [Sync folders](save-sync.md#sync-folders)). The log says at
 startup how many system folders it found; an empty folder usually means the host path is wrong.
 

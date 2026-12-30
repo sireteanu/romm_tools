@@ -97,6 +97,12 @@ class Game:
             else:
                 save_slot = -1   # -1 is an auto-save from Retroarch
 
+            # the same state in two core folders (or beside them): RomM holds one per name, so the newest is synced
+            have = self.local_state_files.get(state_path.name)
+            if have is not None and have.modified_at >= state_mtime:
+                logger.debug(f"{state_path} is older than {have.path}; syncing the newer one.")
+                continue
+
             # keyed by file name: ".state" and ".state0" are both "slot 0" and must not hide each other
             self.local_state_files[state_path.name] = SaveState(path=state_path, platform_id=self.romm_platform_id, modified_at=state_mtime,
                                                           slot=save_slot, screenshot=screenshot_path, emulator=None)

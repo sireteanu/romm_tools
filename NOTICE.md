@@ -36,6 +36,10 @@ Modifications by [sireteanu](https://github.com/sireteanu), first made in the fo
 | Syncthing integration | `src/syncthing.py` |
 | Tests, mock RomM server and demo data | `tests/` |
 
+Later additions taken from newer versions of amn-96's project (3.2.0, MIT): the RetroArch core names and folder
+aliases in `src/cores.py`. Its handling of core folders, first syncs, Syncthing conflict copies, zip saves and
+unchanged file dates was the model for the same features in romm_tools 2.2.17.
+
 Lines changed in files that came from the original project are listed in the git history
 (`git log 1d08deb..` shows everything after the last upstream commit).
 

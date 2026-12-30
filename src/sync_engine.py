@@ -9,8 +9,7 @@ How a decision is made for one file (a save or a state, matched by exact file na
     local only            -> push_new     (confirm by default, PUSH_NEW_MODE=auto to skip)
     RomM only             -> pull_new     (PULL_MODE: off | confirm | auto)
     both, same content    -> in sync (baseline refreshed)
-    both, no baseline     -> legacy rule: local newer -> push; otherwise adopt as in sync
-                             (with RomM 5.x content hashes: differing + RomM newer -> pull_update)
+    both, no baseline     -> conflict (always asks: nothing says which copy has the real progress)
     both, only local changed since baseline -> push_update (automatic; this is the original app's job)
     both, only RomM changed since baseline  -> pull_update (PULL_MODE)
     both changed since baseline             -> conflict (always asks; FORCE_PUSH_SYNC overrides)
@@ -20,7 +19,6 @@ every overwrite (local or RomM side) first copies the version being replaced to 
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
@@ -32,11 +30,12 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 
 from .config import get_config
+from .cores import RETROBAT_PREFIX, core_dirs, core_of_folder, same_core, sub_folder
 from .games_class import Game
 from .sync_state import STATE, PendingAction, ProgressReporter, data_dir, utcnow_iso
 
 from .sync_files import (CONFLICT_MARKER, KIND_API, LocalFile, cached_md5, file_key,  # noqa: F401
-                         md5_file, parse_dt, same_time, save_hash_cache, remote_local_name, save_alias,
+                         md5_bytes, md5_file, parse_dt, same_time, save_hash_cache, remote_local_name, save_alias,
                          detect_save_style, _VERSION_TAG)
 from .sync_rules import Decision, decide  # noqa: F401
 from .sync_errors import explain_error  # noqa: F401
@@ -46,8 +45,7 @@ from .settings import emulator_for
 
 def same_emulator(a: str, b: str) -> bool:
     """'Snes9x', 'snes9x' and 'snes9x_libretro' are the same emulator; 'mgba' and 'vba-m' are not."""
-    norm = lambda s: re.sub(r"[^a-z0-9]", "", s.lower().replace("_libretro", "").replace("libretro", ""))  # noqa: E731
-    return norm(a) == norm(b)
+    return same_core(a, b)
 
 
 _dev_cache: dict = {"at": None, "devices": []}
@@ -167,13 +165,18 @@ class SyncEngine:
         out = {}
         for sf in game.local_save_files:
             if sf.path.exists():
+                have = out.get(("save", sf.path.name))
+                if have is not None and have.mtime >= sf.modified_at:
+                    continue   # the same save in two core folders: the newest one is synced
                 st = sf.path.stat()
-                out[("save", sf.path.name)] = LocalFile("save", sf.path, cached_md5(sf.path), st.st_size, sf.modified_at)
+                out[("save", sf.path.name)] = LocalFile("save", sf.path, cached_md5(sf.path), st.st_size,
+                                                        sf.modified_at, folder=sub_folder(sf.path, game.platform))
         for ss in game.local_state_files.values():
             if ss.path.exists():
                 st = ss.path.stat()
                 out[("state", ss.path.name)] = LocalFile("state", ss.path, cached_md5(ss.path), st.st_size,
-                                                         ss.modified_at, ss.screenshot)
+                                                         ss.modified_at, ss.screenshot,
+                                                         sub_folder(ss.path, game.platform))
         return out
     # endregion
 
@@ -215,6 +218,7 @@ class SyncEngine:
             with STATE.lock:
                 for k in [k for k in STATE.errors if k.startswith("dup:")]:
                     del STATE.errors[k]
+        self._queue_syncthing_copies(None if full else {g.platform.lower() for g in games}, summary)
         STATE.set_phase("syncing", f"Comparing {len(matched)} games", total=len(matched))
         report = ProgressReporter("syncing", "Comparing local and RomM files")
         seen_rom_ids = set()
@@ -291,9 +295,17 @@ class SyncEngine:
                 continue
             self._claimed[key] = game.platform
             STATE.clear_error(f"dup:{game.platform}:{key}")
-            d = decide(lf, rf, STATE.get_baseline(key), self.cfg.PUSH_NEW_MODE, pull_mode, force,
+            baseline = STATE.get_baseline(key)
+            if lf and rf and baseline and baseline.get("folder", "") != lf.folder \
+                    and baseline.get("local_hash") != lf.hash:
+                baseline = None   # a file from another core folder than the one last synced: no shared history
+            if lf and rf and baseline is None and not force:
+                self._fill_hash(rf)
+            d = decide(lf, rf, baseline, self.cfg.PUSH_NEW_MODE, pull_mode, force,
                        self.cfg.DELETE_MODE, remote_ids)
-            d = self._check_emulator(d, game.platform, rf, self._convert_for(game.platform, rf))
+            core = core_of_folder(lf.folder) if lf and lf.folder else None
+            if not (ft == "state" and rf and self._own_folder(game.platform, name, rf)):
+                d = self._check_emulator(d, game.platform, rf, self._convert_for(game.platform, rf, core), core)
 
             if d.kind is None:
                 STATE.drop_pending_for_key(key)
@@ -303,7 +315,8 @@ class SyncEngine:
                 continue
 
             if d.kind == "adopt":
-                STATE.set_baseline(key, lf.hash, rf.get("updated_at"), rf.get("id"), rf.get("content_hash"), persist=False)
+                STATE.set_baseline(key, lf.hash, rf.get("updated_at"), rf.get("id"), rf.get("content_hash"), persist=False,
+                                   folder=lf.folder)
                 STATE.drop_pending_for_key(key)
                 file_status[f"{ft}:{name}"] = "synced"
                 summary["in_sync"] += 1
@@ -333,32 +346,36 @@ class SyncEngine:
         STATE.update_game(self.snapshot(game, remote_by_type, file_status))
 
     @staticmethod
-    def _check_emulator(d: Decision, folder: str, rf: Optional[dict], convert: Optional[str] = None) -> Decision:
+    def _check_emulator(d: Decision, folder: str, rf: Optional[dict], convert: Optional[str] = None,
+                        core: Optional[str] = None) -> Decision:
         """A download written by a different emulator than the one this folder is for waits for approval: save
         files from different emulators (mGBA vs VBA-M, two PS1 cores...) often don't load in each other.
-        convert: RomM 5.5 can convert it for this folder's emulator (_convert_for), so it is downloaded converted."""
+        convert: RomM 5.5 can convert it for this folder's emulator (_convert_for), so it is downloaded converted.
+        core: the core folder the local file is in; it says more than the setting for the whole system folder."""
         if not (d.auto and d.kind in ("pull_new", "pull_update") and rf):
             return d
-        mine, theirs = emulator_for(folder), rf.get("emulator")
+        mine, theirs = core or emulator_for(folder), rf.get("emulator")
         if mine and theirs and not same_emulator(mine, theirs):
             if convert:
                 return Decision(d.kind, auto=True, convert=convert,
                                 reason=f"RomM's copy was written by {theirs}; RomM converts it for {mine}.")
             return Decision(d.kind, auto=False,
-                            reason=f"RomM's copy was written by {theirs}, but this folder is set to {mine} (Platforms "
-                                   f"page). Saves from different emulators often don't load in each other; check "
-                                   f"before downloading.")
+                            reason=f"RomM's copy was written by {theirs}, but "
+                                   + (f"yours is in {mine}'s folder. " if core else
+                                      f"this folder is set to {mine} (Platforms page). ") +
+                                   "Saves from different emulators often don't load in each other; check "
+                                   "before downloading.")
         return d
 
     # Saves RomM couldn't convert: {(save id, updated_at)}. They fall back to waiting for approval.
     _unconvertible: set = set()
 
-    def _convert_for(self, folder: str, rf: Optional[dict]) -> Optional[str]:
+    def _convert_for(self, folder: str, rf: Optional[dict], core: Optional[str] = None) -> Optional[str]:
         """The emulator to ask RomM (5.5+) to convert RomM's save for: this folder's emulator, when RomM's copy was
         written by a different one. Saves only (states can't be converted); None otherwise."""
         if not rf or rf.get("_api") != "saves":
             return None
-        mine, theirs = emulator_for(folder), rf.get("emulator")
+        mine, theirs = core or emulator_for(folder), rf.get("emulator")
         if not (mine and theirs) or same_emulator(mine, theirs):
             return None
         if (rf.get("id"), rf.get("updated_at")) in self._unconvertible:
@@ -442,7 +459,7 @@ class SyncEngine:
                 if style and ft == "save":
                     files["save"] = self._remote_for_rom(remote, rom_id, row, style)["save"]
                 for name, rf in files[ft].items():
-                    if (folder / name).exists():
+                    if any((d / name).exists() for d in (folder, *core_dirs(folder))):
                         # Already in the sync folder under another ROM (e.g. a copy an older version attached to
                         # "(Disc 1)" while your save syncs with the multi-disc ROM). Never overwrite it from here.
                         logger.debug(f"Skipping {name} from RomM ROM #{rom_id}: that file already exists locally")
@@ -501,7 +518,9 @@ class SyncEngine:
         with STATE.sync_lock:
             action.status = "running"
             try:
-                if action.kind == "conflict":
+                if action.kind == "syncthing_copy":
+                    msg = self._settle_syncthing_copy(action, choice)
+                elif action.kind == "conflict":
                     if choice == "local":
                         self._backup_remote(action)
                         msg = self._push(action)
@@ -584,14 +603,18 @@ class SyncEngine:
             return f"[dry run] would upload {path.name}"
         from .romm_client import RommConflict
         local_hash = action.local_hash or md5_file(path)
-        extra = dict(content_hash=local_hash, emulator=emulator_for(action.platform),
+        folder, romm_id = sub_folder(path, action.platform), action.romm_id
+        if folder and romm_id and kind == "states" and action.romm_file_name == path.name \
+                and not same_core(core_of_folder(folder), (self.romm.get_asset(kind, romm_id) or {}).get("emulator")):
+            romm_id = None   # replacing by id keeps the old core on RomM; uploading by name replaces that too
+        extra = dict(content_hash=local_hash, emulator=core_of_folder(folder) or emulator_for(action.platform),
                      overwrite=action.kind == "conflict")   # a conflict resolved as "keep mine" may overwrite
         romm_name = _VERSION_TAG.sub("", action.romm_file_name or "")
         if action.romm_id and romm_name and romm_name != path.name and save_alias(romm_name) == save_alias(path.name) \
                 and save_alias(romm_name) is not None:
             extra["upload_name"] = romm_name   # e.g. Grout's "Game.gba.sav": keep the name the handheld knows
         try:
-            resp = self.romm.upload(kind, path, action.rom_id, action.romm_id, screenshot, **extra)
+            resp = self.romm.upload(kind, path, action.rom_id, romm_id, screenshot, **extra)
         except RommConflict:
             if not action.romm_id:
                 raise
@@ -605,22 +628,27 @@ class SyncEngine:
                     extra["emulator"] = held["emulator"]   # a slot keeps one history per emulator
             logger.info(f"RomM keeps {path.name} in a save channel; uploading this as its next version.")
             resp = self.romm.upload(kind, path, action.rom_id, None, screenshot, **extra)
-        STATE.set_baseline(action.key, local_hash, resp.get("updated_at"), resp.get("id"), resp.get("content_hash"))
+        STATE.set_baseline(action.key, local_hash, resp.get("updated_at"), resp.get("id"), resp.get("content_hash"),
+                           folder=folder)
         verb = "Updated" if action.romm_id else "Uploaded"
         return f"{verb} {action.file_type} {path.name} on RomM"
 
     def _pull(self, action: PendingAction) -> str:
         item = self._check_remote_unchanged(action)
+        mtime = parse_dt(item.get("updated_at"))
         if action.local_path:
             dest = Path(action.local_path)
             if action.kind == "pull_update" and action.local_hash and dest.exists() and md5_file(dest) != action.local_hash:
                 raise StaleAction("Local file changed after this was queued — it will be re-checked on the next sync")
+            if action.file_type == "state" and item.get("emulator"):
+                # a state only loads in the core that wrote it, so it goes to that core's folder if there is one
+                placed = self.place(action.platform, "state", action.file_name, item["emulator"])
+                if sub_folder(placed, action.platform) and placed != dest:
+                    if dest.exists() and mtime:   # the newest copy is the one that syncs: this one, from now on
+                        mtime = max(mtime, datetime.fromtimestamp(dest.stat().st_mtime + 1, timezone.utc))
+                    dest = placed
         else:
-            root = self.cfg.sync_dir_for(action.file_type)
-            dest = root / action.platform / action.file_name
-            # never let a remote file name escape the platform folder
-            if dest.resolve().parent != (root / action.platform).resolve():
-                raise ValueError(f"Refusing unsafe file name {action.file_name!r}")
+            dest = self.place(action.platform, action.file_type, action.file_name, item.get("emulator"))
         if self.cfg.DRY_RUN:
             return f"[dry run] would download {dest.name}"
         if action.kind == "pull_new" and dest.exists():
@@ -638,7 +666,7 @@ class SyncEngine:
             content = self.romm.download_asset(action.romm_api or KIND_API[action.file_type], item)
         if dest.exists():
             self._backup_local(dest, action.platform)
-        self._write_local(dest, content, parse_dt(item.get("updated_at")))
+        self._write_local(dest, content, mtime)
 
         # RetroArch keeps state thumbnails next to the state as <file>.png
         shot = item.get("screenshot")
@@ -653,17 +681,126 @@ class SyncEngine:
             except Exception as e:
                 logger.debug(f"Could not fetch screenshot for {dest.name}: {e}")
 
-        new_hash = hashlib.md5(content).hexdigest()
-        STATE.set_baseline(action.key, new_hash, item.get("updated_at"), item.get("id"), item.get("content_hash"))
+        new_hash = md5_bytes(content)
+        STATE.set_baseline(action.key, new_hash, item.get("updated_at"), item.get("id"), item.get("content_hash"),
+                           folder=sub_folder(dest, action.platform))
         self.romm.confirm_downloaded(action.romm_api or KIND_API[action.file_type], item["id"], new_hash)
         return f"Downloaded {action.file_type} {dest.name} from RomM"
 
+    def place(self, platform: str, file_type: str, name: str, emulator: Optional[str] = None) -> Path:
+        """Where a RomM file goes in the sync folder. Saves: the system folder (or the core's folder when that system
+        keeps its saves in core folders). States: the folder of the core that wrote them, which is created when
+        the sync folder has RetroBat's layout (libretro.<core>); without a match, the system folder."""
+        root = self.cfg.sync_dir_for(file_type)
+        folder = root / platform
+        # never let a remote file name escape the platform folder
+        if (folder / name).resolve().parent != folder.resolve():
+            raise ValueError(f"Refusing unsafe file name {name!r}")
+        dirs = core_dirs(folder)
+        core = emulator or emulator_for(platform)
+        match = next((d for d in dirs if core and same_core(core_of_folder(d.name), core)), None)
+        if file_type == "save":
+            from .library_classes import LibraryScanner
+
+            def has_saves(d: Path) -> bool:
+                return any(LibraryScanner.parse_save_filename(p.name)[1] == "save" for p in d.iterdir() if p.is_file())
+            return (match if match and has_saves(match) and not has_saves(folder) else folder) / name
+        if match:
+            return match / name
+        if not core:
+            return (dirs[0] if len(dirs) == 1 else folder) / name
+        core = re.sub(r"_libretro$", "", core.strip().lower()).replace("-", "_")
+        if re.fullmatch(r"[a-z0-9_]+", core) and self._retrobat_layout(root):
+            return folder / f"{RETROBAT_PREFIX}{core}" / name
+        return folder / name
+
+    def _retrobat_layout(self, root: Path) -> bool:
+        """True when any system folder has RetroBat's libretro.<core> folders (looked up once per sync)."""
+        known = self.__dict__.setdefault("_rb_layout", {})
+        if root not in known:
+            known[root] = any(d.name.lower().startswith(RETROBAT_PREFIX)
+                              for s in root.iterdir() if s.is_dir() for d in core_dirs(s))
+        return known[root]
+
+    def _own_folder(self, platform: str, name: str, rf: dict) -> bool:
+        """True if RomM's state would go to the folder of the core that wrote it, away from other cores' states."""
+        if not rf.get("emulator"):
+            return False
+        sub = sub_folder(self.place(platform, "state", name, rf["emulator"]), platform)
+        return bool(sub) and same_core(core_of_folder(sub), rf["emulator"])
+
+    _hashed: Dict[tuple, str] = {}   # (list, id, updated_at) -> hash of a RomM file RomM reports none for
+
+    def _fill_hash(self, rf: dict) -> None:
+        """RomM before 5.5 has no hash for states. Without sync history the content decides, so read it once."""
+        if rf.get("content_hash"):
+            return
+        k = (rf.get("_api"), rf["id"], rf.get("updated_at"))
+        if k not in self._hashed:
+            self._hashed[k] = md5_bytes(self.romm.download_asset(rf.get("_api") or "states", rf))
+        rf["content_hash"] = self._hashed[k]
+
+    # Syncthing conflict copies
+    def _queue_syncthing_copies(self, systems: Optional[set], summary: dict) -> None:
+        """Offer the copies Syncthing keeps when two devices changed the same file (Game.sync-conflict-...srm).
+        systems: only these system folders (lower case); None = all."""
+        from .library_classes import LibraryScanner
+        from .settings import sync_enabled
+        with STATE.lock:
+            for a in [a for a in STATE.pending.values() if a.kind == "syncthing_copy" and a.status == "pending"]:
+                if not Path(a.local_path).exists():
+                    del STATE.pending[a.id]
+        roots = {r for r in (self.cfg.sync_dir_for("save"), self.cfg.sync_dir_for("state")) if r is not None}
+        for system in sorted(s for r in roots if r.exists() for s in r.iterdir() if s.is_dir()):
+            if (systems is not None and system.name.lower() not in systems) or not sync_enabled(system.name):
+                continue
+            for folder in (system, *core_dirs(system)):
+                for copy in sorted(folder.glob("*.sync-conflict-*")):
+                    original = LibraryScanner.conflict_original(copy)
+                    game, ftype = LibraryScanner.parse_save_filename(original.name) if original else (None, None)
+                    if ftype not in ("save", "state") or not copy.is_file():
+                        continue
+                    h = cached_md5(copy)
+                    if original.exists() and cached_md5(original) == h:
+                        logger.debug(f"{copy.name} is identical to {original.name}; nothing to choose.")
+                        continue
+                    st = copy.stat()
+                    shot = original.with_name(original.name + ".png")
+                    a = PendingAction(
+                        kind="syncthing_copy", file_type=ftype, game=game, platform=system.name, rom_id=0,
+                        file_name=copy.name, local_path=str(copy), local_hash=h, local_size=st.st_size,
+                        local_mtime=datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(),
+                        local_screenshot=str(shot) if ftype == "state" and shot.exists() else None,
+                        reason=f"Two devices changed {original.name}, so Syncthing kept this other copy beside it."
+                        if original.exists() else f"Syncthing kept this copy, but {original.name} is gone.")
+                    self._evaluated.add(a.key)
+                    if not STATE.is_dismissed(a.key, a.kind, h, None):
+                        STATE.queue(a, persist=False)
+                        summary["queued"] += 1
+
+    def _settle_syncthing_copy(self, action: PendingAction, choice: Optional[str]) -> str:
+        """'use': the copy replaces the current file. 'discard': the copy goes. Whatever goes is backed up first."""
+        from .library_classes import LibraryScanner
+        if choice not in ("use", "discard"):
+            raise ValueError(f"Unknown choice: {choice}")
+        copy = self._check_local_unchanged(action)
+        original = LibraryScanner.conflict_original(copy)
+        if original is None:
+            raise ValueError(f"{copy.name} isn't a Syncthing conflict copy")
+        if self.cfg.DRY_RUN:
+            return f"[dry run] would {choice} {copy.name}"
+        if choice == "use":
+            if original.exists():
+                self._backup_local(original, action.platform)
+            self._write_local(original, copy.read_bytes(), datetime.now(timezone.utc))
+        else:
+            self._backup_local(copy, action.platform, original.name)
+        copy.unlink()
+        return f"Replaced {original.name} with Syncthing's other copy" if choice == "use" \
+            else f"Discarded Syncthing's other copy of {original.name}"
+
     def _expected_local_path(self, action: PendingAction) -> Path:
-        root = self.cfg.sync_dir_for(action.file_type)
-        dest = root / action.platform / action.file_name
-        if dest.resolve().parent != (root / action.platform).resolve():
-            raise ValueError(f"Refusing unsafe file name {action.file_name!r}")
-        return dest
+        return self.place(action.platform, action.file_type, action.file_name)
 
     def _delete_on_romm(self, action: PendingAction) -> str:
         """The file was deleted from the sync folder: keep RomM's copy in the recycle bin, then delete it on RomM."""
@@ -715,6 +852,11 @@ class SyncEngine:
         path.unlink()
         if png.exists():
             png.unlink()
+        # the same content in another core folder would only be uploaded again
+        system = path.parent.parent if sub_folder(path, action.platform) else path.parent
+        for other in (d / path.name for d in (system, *core_dirs(system))):
+            if other.exists() and md5_file(other) == action.local_hash:
+                other.unlink()
         with STATE.lock:
             STATE.baselines.pop(action.key, None)
         STATE.save()
@@ -736,8 +878,15 @@ class SyncEngine:
         self._make_dirs(d, stop_at=data_dir())
         return d
 
-    def _backup_local(self, path: Path, platform: str):
-        dst = self._backup_dir(platform) / f"{datetime.now().strftime('%H%M%S')}-local-{path.name}"
+    def _backup_file(self, platform: str, side: str, name: str) -> Path:
+        """A free backup name. Two backups of one file within a second must not replace each other."""
+        d, t = self._backup_dir(platform), datetime.now()
+        while (dst := d / f"{t.strftime('%H%M%S')}-{side}-{name}").exists():
+            t += timedelta(seconds=1)
+        return dst
+
+    def _backup_local(self, path: Path, platform: str, name: Optional[str] = None):
+        dst = self._backup_file(platform, "local", name or path.name)
         shutil.copy2(path, dst)
         self._fix_perms(dst)
         logger.info(f"Backed up local {path.name} → {dst}")
@@ -747,7 +896,7 @@ class SyncEngine:
             return
         try:
             content = self.romm.download_asset(action.romm_api or KIND_API[action.file_type], {"id": action.romm_id})
-            dst = self._backup_dir(action.platform) / f"{datetime.now().strftime('%H%M%S')}-romm-{action.file_name}"
+            dst = self._backup_file(action.platform, "romm", action.file_name)
             dst.write_bytes(content)
             self._fix_perms(dst)
             logger.info(f"Backed up RomM copy of {action.file_name} → {dst}")

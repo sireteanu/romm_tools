@@ -50,6 +50,7 @@ ACTION_KINDS = {
     "conflict": "Both sides changed since last sync",
     "delete_romm": "Deleted in your sync folder → remove from RomM (to recycle bin)",
     "delete_local": "Deleted on RomM → remove from your sync folder (to recycle bin)",
+    "syncthing_copy": "Syncthing kept two versions of a file",
     "manage_delete": "Deleted from the Saves page (folder and RomM, to recycle bin)",
     "manage_prune": "Older RomM versions removed (to recycle bin)",
     "manage_restore": "Older version put back into your sync folder",
@@ -90,6 +91,8 @@ class PendingAction:
     def key(self) -> str:
         if self.emu:
             return self.emu["key"]
+        if self.kind == "syncthing_copy":
+            return f"syncthing:{self.local_path}"
         return f"{self.file_type}:{self.rom_id}:{self.file_name}"
 
     def to_dict(self) -> dict:
@@ -192,7 +195,8 @@ class AppState:
             return self.baselines.get(key)
 
     def set_baseline(self, key: str, local_hash: Optional[str], romm_updated_at: Optional[str],
-                     romm_id: Optional[int], romm_hash: Optional[str] = None, persist: bool = True):
+                     romm_id: Optional[int], romm_hash: Optional[str] = None, persist: bool = True,
+                     folder: str = ""):
         with self.lock:
             self.baselines[key] = {
                 "local_hash": local_hash,
@@ -201,6 +205,8 @@ class AppState:
                 "romm_hash": romm_hash,
                 "synced_at": utcnow_iso(),
             }
+            if folder:   # the core folder the synced file is in
+                self.baselines[key]["folder"] = folder
             self.dismissed.pop(key, None)
         if persist:
             self.save()

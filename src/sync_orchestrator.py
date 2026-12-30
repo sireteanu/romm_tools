@@ -529,6 +529,10 @@ class FileChangeHandler(FileSystemEventHandler):
             # For renames use the destination: Syncthing (and our own downloads) write a temp file and
             # rename it into place, and the temp name is filtered out as metadata.
             event_path = Path(getattr(event, "dest_path", "") or event.src_path)
+            # A Syncthing conflict copy: look at the game it belongs to, so the copy is offered right away
+            original = LibraryScanner.conflict_original(event_path)
+            if original is not None and original.exists():
+                event_path = original
             # Filter out any metadata files
             if any(filter_str in event_path.name for filter_str in METADATA_FILE_FILTERS):
                 logger.trace(f"Ignored file system event (METADATA): {event.event_type} - {event.src_path}")

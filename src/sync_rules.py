@@ -63,16 +63,13 @@ def decide(local: Optional[LocalFile], remote: Optional[dict], baseline: Optiona
         return Decision("push_update", True, "FORCE_PUSH_SYNC")
 
     if baseline is None:
-        # First time we see both copies (fresh install / upgrade from 1.x). No history to compare,
-        # so fall back to the original timestamp rule and don't invent conflicts.
-        if r_time is None or local.mtime > r_time:
-            return Decision("push_update", True, "Local copy is newer")
-        if r_hash and pull_on:  # RomM 5.x saves: we *know* contents differ and RomM is newer
-            # Ambiguous: no sync history, so we can't tell which copy holds the real progress. Always ask.
-            return Decision("pull_update", False, "Both copies exist but are different, and there's no sync history "
-                                                  "for this file yet, so it isn't clear which one has your latest "
-                                                  "progress. RomM's copy is newer.")
-        return Decision("adopt", True, "Assumed in sync (no previous sync record)")
+        # First time we see both copies, and they differ. A date can't say which one holds the real progress
+        # (clocks differ, RomM's date is the upload time), so always ask.
+        newer = "" if r_time is None else (" The copy in your sync folder is newer." if local.mtime > r_time
+                                           else " RomM's copy is newer.")
+        return Decision("conflict", False, "Both copies exist but are different, and there's no sync history for "
+                                           "this file yet, so it isn't clear which one has your latest progress."
+                                           + newer)
 
     local_changed = local.hash != baseline.get("local_hash")
     remote_changed = (remote.get("id") != baseline.get("romm_id")

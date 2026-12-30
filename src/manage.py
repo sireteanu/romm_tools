@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 
 from loguru import logger
 
+from .cores import core_of_folder
 from .sync_state import STATE, PendingAction, utcnow_iso
 
 _lock = threading.Lock()
@@ -115,7 +116,7 @@ def inventory() -> List[dict]:
                 else:
                     taken_remote.add((rf.get("_api"), rf["id"]))
             root = eng.cfg.sync_dir_for(ft)
-            dest = (root / g.platform / name) if root is not None else None
+            dest = None if root is None else Path(lf.path) if lf else eng.place(g.platform, ft, name, (rf or {}).get("emulator"))
             add_row(g.name, g.platform, g.romm_id if g.is_matched else None, g.romm_row, ft, name, lf, rf, dest,
                     getattr(g, "match_how", None) if g.is_matched else None, True)
 
@@ -142,7 +143,7 @@ def inventory() -> List[dict]:
                     continue
                 taken_remote.add((rf.get("_api"), rf["id"]))
                 add_row(game_name, folder.name if folder else row.get("platform_slug"), rom_id, row, ft, name,
-                        None, rf, (folder / name) if folder else None)
+                        None, rf, eng.place(folder.name, ft, name, rf.get("emulator")) if folder else None)
 
     with _lock:
         _rows.clear()
@@ -248,7 +249,7 @@ def _forget(key: Optional[str]):
 def _delete(eng, r: dict):
     """Folder + RomM -> recycle bin. Nothing is removed until its copy is safely in the bin."""
     from . import recycle
-    from .sync_engine import KIND_API, md5_file
+    from .sync_engine import KIND_API, md5_bytes, md5_file
     lf, rf, a = r["_lf"], r["_rf"], _action(r, "manage_delete")
     note = "Deleted from the Saves page"
     if eng.cfg.DRY_RUN:
@@ -267,7 +268,7 @@ def _delete(eng, r: dict):
     if rf is not None:
         api = rf.get("_api") or KIND_API[r["type"]]
         content = eng.romm.download_asset(api, rf)
-        if hashlib.md5(content).hexdigest() != local_hash:  # only keep RomM's copy too when it's different
+        if md5_bytes(content) != local_hash:  # only keep RomM's copy too when it's different
             recycle.add(file_name=r["name"], file_type=r["type"], game=r["game"], platform=r["platform"],
                         rom_id=r["rom_id"], deleted_from="romm", reason=note, content=content,
                         screenshot=_shot_bytes(eng, rf), restore_path=restore_to, file_mode=eng.cfg.FILE_MODE,
@@ -596,7 +597,9 @@ def _download(eng, r: dict):
     if not r["can_download"]:
         return False, "Not on RomM only, or there's no sync folder for this system."
     a = _action(r, "pull_new")
-    a.platform = r["_dest"].parent.name
+    # (the system folder: a state may go to a core folder inside it)
+    a.platform = r["_dest"].parent.parent.name if core_of_folder(r["_dest"].parent.name) \
+        and r["_dest"].parent.name.lower() != r["platform"].lower() else r["_dest"].parent.name
     return eng.execute(a)
 
 

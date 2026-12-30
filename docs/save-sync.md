@@ -28,6 +28,7 @@ are in the [README](../README.md). This page is the full reference for save sync
   - **keep the folder version**
   - **keep the RomM version**
   - **keep both** (your local copy is stored on RomM as a separate `(conflict …)` entry)
+- **Syncthing conflict copies.** When two devices change the same file, Syncthing keeps one of them as `Game.sync-conflict-….srm`. The dashboard lists these under *Syncthing copies*: use the copy or discard it. The one you don't keep is backed up.
 - **Backups.** Before any file is overwritten (on either side), the version being replaced is copied to `/data/backups/<date>/<system>/`.
 - **Saves page.** Every save and state in your sync folders and on RomM in one list, with filters (system, type, folder only / RomM only / different / old versions). Tick files or whole games and delete them everywhere, download or upload them, or clear out the old copies RomM keeps of every upload.
 - **Deletions sync, with a recycle bin.** Delete a save on either side and it's removed from the other too. The removed copy goes to a recycle bin you can restore from; it's cleared after a number of days you choose.
@@ -88,13 +89,13 @@ Gaming Devices (RetroArch, etc.)
 | A file changed **on both sides** | **Asks**: conflict | `FORCE_PUSH_SYNC=true` makes local always win |
 | A synced file is **deleted on one side** and unchanged on the other | The other side's copy is removed too and kept in the **Recycle bin** | `DELETE_MODE=auto\|ask\|off` |
 | A deleted file was **changed on the other side** since the last sync | **Asks** (the change might matter) | — |
-| Both copies exist and **differ, with no sync history** yet, and RomM's is newer | **Asks** (unclear which has your progress) | — |
+| Both copies exist and **differ, with no sync history** yet | **Asks** (unclear which has your progress) | — |
 
 Every question shows *why* it's being asked. Files that fail to sync appear under **Errors** with a plain explanation (for example "the API token lacks permission to write saves", "the sync folder is read-only", "RomM rejected the file as too large"), plus **Retry**/**Dismiss** buttons. They clear themselves once they sync.
 
 If you skip an item, you won't be asked about it again until one of the two copies changes.
 
-**Upgrading from the original romm_sync:** the first time this version sees a file on both sides, there is no sync history to compare against yet. It falls back to the original rule: if the local copy is newer it gets uploaded, otherwise it is assumed to be in sync. On RomM 5.x, saves carry a content hash, so a save that really differs and is newer on RomM is offered for download instead. No false conflicts are raised on the first run.
+**Upgrading from the original romm_sync:** the first time this version sees a file on both sides, there is no sync history to compare against yet. Identical files are recorded as in sync; files that differ are listed as conflicts for you to choose.
 
 ## Some caveats
 
@@ -104,8 +105,11 @@ If you skip an item, you won't be asked about it again until one of the two copi
 - Sort Saves by Content Directory
 - Sort States by Content Directory
 
+### Core folders (RetroBat, "sort by core")
+States and saves one level deeper, in a folder named after the RetroArch core, are synced too: RetroBat's `snes/libretro.snes9x/Game.state` and RetroArch's own `snes/Snes9x/Game.state`. A state from RomM goes to the folder of the core that wrote it (created if your sync folder uses RetroBat's layout), because states only load in that core. RomM keeps one state per file name, so if the same state exists for two cores, the newest is synced, and you're asked before it replaces the other core's state on RomM. Other subfolders are left alone; see [Standalone emulators](#standalone-emulators).
+
 ### Possible incompatibilities
-It *does not* sort states by core, though I had some leftover different cores for Nintendo DS that seemed to work ok. This will work best with save (.srm) files, and, if you're consistent in the cores you use, .state files should "just work" as well.
+This will work best with save (.srm) files, and, if you're consistent in the cores you use, .state files should "just work" as well.
 
 The implicit assumption here is that the game files (ROM, with one M) on your device are *already* the same files as the ROMs in your RomM library. Set up your RomM library before trying to run this app. RomM allows you to map your *local* directory names to *their supported platform names* ("slugs") to make library management easier. [See the docs here.](https://docs.romm.app/latest/Getting-Started/Configuration-File/?h=platform+name#custom-folder-names)
 

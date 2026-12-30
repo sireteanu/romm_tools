@@ -9,6 +9,28 @@ romm_tools continues two projects; their own changelogs are kept as they were:
 
 ## [Unreleased]
 
+## [2.2.17] - 2026-12-30
+
+Save sync catches up with five things amn-96's romm_syncthing_sync does well.
+
+### New
+- **States in core folders sync.** RetroBat keeps RetroArch states in `<system>/libretro.<core>/`, and
+  RetroArch can sort by core (`<system>/Snes9x/`); both were skipped. States downloaded from RomM now go
+  to the folder of the core that wrote them, so RetroBat finds them. The first sync after this update
+  uploads the states it didn't see before.
+- **DOSBox Pure (`Game.pure.zip`) and Dreamcast memory card (`Game.A1.bin`) saves** sync with their game.
+- **Syncthing conflict copies** (`Game.sync-conflict-...srm`) are listed on the dashboard under *Syncthing
+  copies*: use the copy or discard it. The one you don't keep is backed up.
+
+### Changed
+- **Two different copies without sync history always ask.** Before, a newer copy in the sync folder was
+  uploaded without asking, and a state RomM has no hash for could be taken as already in sync.
+
+### Fixed
+- **A state overwritten with the same size and date is noticed** (some Android devices keep reporting the
+  old date). Files are fingerprinted once more after this update.
+- Two backups of the same file within one second no longer replace each other.
+
 ## [2.2.16] - 2026-12-24
 
 ### Fixed

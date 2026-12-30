@@ -3,8 +3,11 @@ project by amn-96, MIT). No RomM calls in here."""
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
+import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,15 +24,44 @@ KIND_API = {"save": "saves", "state": "states"}
 
 
 # region helpers
+def _zip_md5(source) -> Optional[str]:
+    """RomM's hash of a zip archive (the md5 over the "name:md5" lines of its files), None if it isn't one."""
+    try:
+        with zipfile.ZipFile(source) as z:
+            infos = z.infolist()
+            if min((i.header_offset for i in infos), default=1) != 0:
+                return None   # a file that merely carries an archive after its own data
+            lines = []
+            for name in sorted(i.filename for i in infos if not i.is_dir()):
+                h = hashlib.md5()
+                with z.open(name) as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(chunk)
+                lines.append(f"{name}:{h.hexdigest()}")
+        return hashlib.md5("\n".join(lines).encode()).hexdigest()
+    except (zipfile.BadZipFile, zlib.error, OSError, RuntimeError, NotImplementedError, EOFError):
+        return None
+
+
+def md5_bytes(content: bytes) -> str:
+    """md5_file for content in memory."""
+    return (content[:2] == b"PK" and _zip_md5(io.BytesIO(content))) or hashlib.md5(content).hexdigest()
+
+
 def md5_file(path: Path) -> str:
+    """The hash RomM reports as content_hash: the file's md5, or for a zip save (DOSBox Pure) one over its files."""
     h = hashlib.md5()
+    with open(path, "rb") as f:
+        is_zip = f.read(2) == b"PK"
+    if is_zip and (z := _zip_md5(path)):
+        return z
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
 
 
-_hash_cache: Dict[str, Tuple[float, int, str]] = {}
+_hash_cache: Dict[str, Tuple[int, int, int, str]] = {}   # path -> (mtime, size, ctime, hash)
 _hash_cache_loaded = False
 _hash_cache_dirty = False
 
@@ -46,7 +78,7 @@ def _load_hash_cache():
     try:
         import json
         raw = json.loads(_hash_cache_file().read_text())
-        _hash_cache.update({k: tuple(v) for k, v in raw.items()})
+        _hash_cache.update({k: tuple(v) for k, v in raw.items() if len(v) == 4})
         logger.debug(f"Loaded {len(_hash_cache)} cached file fingerprints")
     except FileNotFoundError:
         pass
@@ -77,11 +109,14 @@ def cached_md5(path: Path) -> str:
     global _hash_cache_dirty
     _load_hash_cache()
     st = path.stat()
+    # ctime too: some Android devices overwrite a state but keep reporting its old date, and Syncthing copies that
+    # date along. The server sets ctime on every write, so new content of the same size and date is still noticed.
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
     c = _hash_cache.get(str(path))
-    if c and c[0] == st.st_mtime and c[1] == st.st_size:
-        return c[2]
+    if c and c[:3] == stamp:
+        return c[3]
     h = md5_file(path)
-    _hash_cache[str(path)] = (st.st_mtime, st.st_size, h)
+    _hash_cache[str(path)] = (*stamp, h)
     _hash_cache_dirty = True
     return h
 
@@ -135,7 +170,8 @@ def local_name_for_remote(item: dict, rom_row: Optional[dict] = None) -> str:
         suffix = m.group(0) if m else suffix
         suffix = re.sub(r"^\.state0(?=$|\.png$)", ".state", suffix)  # RetroArch's slot 0 is ".state"
     else:
-        suffix = os.path.splitext(name)[1]
+        special = LibraryScanner.SPECIAL_SAVE.match(name)
+        suffix = special.group(2) if special else os.path.splitext(name)[1]
     return rom_stem + suffix
 
 
@@ -239,3 +275,4 @@ class LocalFile:
     size: int
     mtime: datetime
     screenshot: Optional[Path] = None
+    folder: str = ""   # the core folder it's in ("libretro.snes9x"), "" = directly in the system folder

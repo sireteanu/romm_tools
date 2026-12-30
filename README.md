@@ -58,7 +58,8 @@ Use both, or either one on its own. Made for Unraid; runs on any Linux Docker ho
 |---|---|
 | Two-way sync | Saves and states that changed on one side sync by themselves, in both directions. You're only asked when a file changed on both sides, was deleted on one side but changed on the other, or two copies differ with no history. |
 | Dashboard | Live progress, every system with a status bar, what needs your attention, and a *Finish setting up* list on a new install. Counts and systems open the matching page. |
-| Conflicts | Nothing is overwritten: compare both versions side by side, keep one or both. Backups are made before any overwrite. |
+| Conflicts | Nothing is overwritten: compare both versions side by side, keep one or both. Syncthing's own `.sync-conflict` copies are listed too. Backups are made before any overwrite. |
+| Core folders | States sorted by RetroArch core (RetroBat's `libretro.<core>`, RetroArch's *sort by core*) sync, and downloads go to the right core's folder. |
 | Saves page | Every save and state on both sides, opening on what isn't in sync, with what the next sync does, filters, bulk delete/download/upload, version history (put back any copy), `.zip` export, linking saves to RomM games by hand, and a card view with covers and screenshots. |
 | Deletions | Synced both ways through a recycle bin, with safety rails (only unchanged files, never more than 10 at once). |
 | Platforms | Each system folder of your saves matched to a RomM platform, using RomM's own platform list and folder aliases. |
@@ -318,6 +319,7 @@ src/games_class.py       per-game save/state handling                        (am
 src/romm_client.py       the one RomM API client (both parts)                (amn-96's, rewritten)
 src/devices.py           romm_tools as a RomM device; pairing
 src/device_overview.py   Devices page data
+src/cores.py             RetroArch core folders inside a system folder
 src/emusaves.py          standalone emulators (DuckStation, PCSX2, Dolphin, PPSSPP)
 src/platforms.py         one platform list (built-in, RomM's GitHub, your RomM), platform mapping
 src/manage.py            Saves page: inventory, bulk actions, history, zip   (fork)

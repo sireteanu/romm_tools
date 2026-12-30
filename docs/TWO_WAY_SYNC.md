@@ -36,7 +36,7 @@ On the next sync each side is compared to its baseline:
 | — | ✓ | none | `pull_new`: automatic (asks with `PULL_MODE=confirm`; skipped if `off`) |
 | — | ✓ | exists | deleted locally: RomM unchanged → `delete_romm` (RomM copy downloaded into the recycle bin, then deleted on RomM). RomM changed, or `DELETE_MODE=off` → `pull_new`, always asks |
 | ✓ | ✓ | any | same content hash → in sync (baseline recorded) |
-| ✓ | ✓ | none | local newer → upload. RomM newer with a different hash → `pull_update`, **always asks** (no history, so it's unclear which copy has your progress). Otherwise assume in sync. (This is the upgrade path from 1.x.) |
+| ✓ | ✓ | none | different content → **conflict**, always asks: no history, so neither side's date says which copy has your progress. When RomM reports no hash (states before 5.5), the file is downloaded once to compare |
 | ✓ | ✓ | exists | nothing changed → nothing to do |
 | ✓ | ✓ | exists | only local changed → upload automatically |
 | ✓ | ✓ | exists | only RomM changed → download automatically (`PULL_MODE`) |
@@ -68,7 +68,7 @@ When a transfer fails, `explain_error()` turns the exception into a sentence you
 
 All syncs and approvals share one lock, so they never run at the same time.
 
-A full sync reads the RomM library (paginated), then **all** saves and **all** states in one request each (`GET /api/saves`, `GET /api/states`), and hashes local files. Hashes are cached by path, size and mtime.
+A full sync reads the RomM library (paginated), then **all** saves and **all** states in one request each (`GET /api/saves`, `GET /api/states`), and hashes local files. Hashes are cached by path, size, mtime and ctime (ctime because some Android devices overwrite a state but keep reporting its old date).
 
 ## RomM API used
 
@@ -117,3 +117,16 @@ A full sync reads the RomM library (paginated), then **all** saves and **all** s
   in the table are unchanged.
 - **Grout** is a *Synced by* choice like RetroArch Cloud Sync: the folder is left alone.
 
+
+## Additions in romm_tools 2.2.17
+
+- **Core folders** (`src/cores.py`). Files in `<system>/libretro.<core>/` (RetroBat) and `<system>/<RetroArch
+  core name>/` belong to the system like files directly in it, and are uploaded with that core as the
+  emulator. RomM holds one state per file name, so when a name exists in several folders the newest copy
+  is synced. The baseline records the folder; a different file from another folder has no shared history
+  and asks instead of overwriting. Downloads (`SyncEngine.place`): a state goes to its core's folder, which
+  is created when the sync folder has RetroBat's layout; otherwise to the system folder.
+- **Zip saves** (`Game.pure.zip`) are compared by the files inside, the way RomM computes `content_hash`.
+- **Syncthing conflict copies** are pending items of kind `syncthing_copy`, keyed by path. *Use* backs up the
+  current file and replaces it, *discard* backs up the copy; both then remove the copy. Copies identical
+  to the current file aren't listed.

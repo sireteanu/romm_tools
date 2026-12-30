@@ -81,20 +81,13 @@ def test_identical_content_is_adopted():
     assert decide(local("abc"), remote("abc"), None).kind == "adopt"
 
 
-def test_no_baseline_local_newer_pushes_like_original_app():
-    d = decide(local(t=T0 + timedelta(hours=1)), remote(t=T0), None)
-    assert d.kind == "push_update" and d.auto
-
-
-def test_no_baseline_remote_newer_without_hash_is_adopted():
-    # upgrade from 1.x: everything RomM holds was uploaded by us, so it looks newer
-    assert decide(local(t=T0), remote(t=T0 + timedelta(hours=1)), None).kind == "adopt"
-
-
-def test_no_baseline_remote_newer_with_different_hash_always_asks():
-    # ambiguous (no history): asked even when downloads are automatic
-    d = decide(local("aaa", T0), remote("bbb", T0 + timedelta(hours=1)), None, pull_mode="auto")
-    assert d.kind == "pull_update" and not d.auto and d.reason
+def test_no_baseline_different_copies_always_ask():
+    # no history: neither date nor an unknown hash says which copy has the real progress
+    for hours in (-1, 1):
+        for h in (None, "bbb"):
+            d = decide(local("aaa", T0), remote(h, T0 + timedelta(hours=hours)), None)
+            assert d.kind == "conflict" and not d.auto and "no sync history" in d.reason
+    assert decide(local("aaa"), remote("bbb"), None, force=True).kind == "push_update"
 
 
 def test_only_remote_changed_downloads_automatically_by_default():

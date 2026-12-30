@@ -12,6 +12,7 @@ import yaml
 from .games_class import Game
 from .romm_client import RommUser
 from .config import METADATA_FILE_FILTERS, get_config
+from .cores import core_dirs, core_of_folder
 from . import platforms as platform_catalog
 
 
@@ -365,7 +366,8 @@ class LocalLibrary:
         try:
             # Extract platform and game name from path
             # Expected structure: sync_folder/platform_name/game_name.ext
-            platform_dir = event_file_path.parent
+            # (or sync_folder/platform_name/core_folder/game_name.ext)
+            platform_dir = LibraryScanner.system_dir(event_file_path, self.sync_folders)
             platform_name = platform_dir.name
             game_name, _ = LibraryScanner.parse_save_filename(event_file_path.name)
 
@@ -409,7 +411,7 @@ class LocalLibrary:
         Returns:
             List of affected Game objects (deduplicated) ready for sync operations
         """
-        game_changed_files = LibraryScanner._parse_watchdog_events(event_paths=event_paths)
+        game_changed_files = LibraryScanner._parse_watchdog_events(event_paths=event_paths, sync_folders=self.sync_folders)
 
         affected_games_dict = {}  # "platform/game" -> Game object
 
@@ -449,15 +451,37 @@ class LibraryScanner:
         """
         files = []
 
-        for file_path in platform_dir.iterdir():
-            if not file_path.is_file():
-                continue
-            # Skip various metadata files and directories
-            if any(filter_str in file_path.name for filter_str in METADATA_FILE_FILTERS):
-                continue
-            files.append(file_path)
+        for folder in (platform_dir, *core_dirs(platform_dir)):   # RetroArch core folders too (src/cores.py)
+            for file_path in folder.iterdir():
+                if not file_path.is_file():
+                    continue
+                # Skip various metadata files and directories
+                if any(filter_str in file_path.name for filter_str in METADATA_FILE_FILTERS):
+                    continue
+                files.append(file_path)
 
         return files
+
+    @staticmethod
+    def system_dir(path: Path, sync_folders: List[Path]) -> Optional[Path]:
+        """The system folder a file belongs to: its own folder, or the one above when it's in a core folder.
+        None for files deeper down or in other subfolders (standalone emulators...)."""
+        for root in sync_folders:
+            try:
+                parts = path.relative_to(root).parts
+            except ValueError:
+                continue
+            if len(parts) == 2 or (len(parts) == 3 and core_of_folder(parts[1])):
+                return root / parts[0]
+        return None
+
+    SYNC_CONFLICT = re.compile(r"^(.+)\.sync-conflict-(\d{8}-\d{6})(?:-([A-Z0-9]{7}))?(\.[^.]*)?$")
+
+    @staticmethod
+    def conflict_original(path: Path) -> Optional[Path]:
+        """Game.sync-conflict-20261230-142300-ABCDEFG.srm -> Game.srm (None for any other file)."""
+        m = LibraryScanner.SYNC_CONFLICT.match(path.name)
+        return path.with_name(m.group(1) + (m.group(4) or "")) if m else None
 
     @staticmethod
     def _add_game_dict_entry(file_path: Path, platform_name: str, games_dict: dict) -> dict:
@@ -511,12 +535,16 @@ class LibraryScanner:
     IGNORED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".txt", ".log", ".tmp", ".bak", ".db", ".ini",
                           ".cfg", ".xml", ".json", ".m3u", ".zip", ".7z"}
 
+    # Saves whose core adds more than an extension to the game's name: DOSBox Pure, Dreamcast memory cards (VMU)
+    SPECIAL_SAVE = re.compile(r'^(.+?)(\.pure\.zip|\.[A-D][12]\.bin)$', re.I)
+
     @staticmethod
     def parse_save_filename(filename: str):
         """-> (game_name, 'save' | 'state' | 'state_screen' | None).
 
         The game name is the ROM's file name, which may itself contain dots ("Dr. Mario (USA).srm").
           Game.srm / Game.sav / Game.dsv ...      -> save
+          Game.pure.zip (DOSBox Pure), Game.A1.bin (Dreamcast VMU) -> save
           Game.state, Game.state1, Game.state.auto -> state (RetroArch)
           Game.ml0 ...                              -> state (melonDS)
           Game.state1.png / Game.state.auto.png     -> state_screen
@@ -527,6 +555,9 @@ class LibraryScanner:
         m = re.match(r'^(.+?)\.state(?:\d+|\.auto)?$', filename) or re.match(r'^(.+?)\.ml\d+$', filename)
         if m:
             return m.group(1), 'state'
+        m = LibraryScanner.SPECIAL_SAVE.match(filename)
+        if m:
+            return m.group(1), 'save'
         stem, ext = os.path.splitext(filename)
         if not stem or not ext or ext.lower() in LibraryScanner.IGNORED_EXTENSIONS:
             return None, None
@@ -735,7 +766,7 @@ class LibraryScanner:
 
     # Helpers for watchdog sync
     @staticmethod
-    def _parse_watchdog_events(event_paths: List[Path]) -> dict:
+    def _parse_watchdog_events(event_paths: List[Path], sync_folders: Optional[List[Path]] = None) -> dict:
         """Parse a list of watchdog events and map them to existing games."""
         game_changed_files = {}  # (platform folder, game_name) -> set of Path objects
 
@@ -744,7 +775,10 @@ class LibraryScanner:
         for event_path in event_paths:
             game_name = LibraryScanner._detect_game_from_watchdog_event(event_path)
             if game_name is not None:
-                game_changed_files.setdefault((event_path.parent.name, game_name), set()).add(event_path)
+                system = event_path.parent if sync_folders is None \
+                    else LibraryScanner.system_dir(event_path, sync_folders)
+                if system is not None:
+                    game_changed_files.setdefault((system.name, game_name), set()).add(event_path)
 
         return game_changed_files
 
