@@ -18,3 +18,4 @@ romm-mapper.json
 
 # Claude Code: personal settings and approvals for this repo
 .claude/settings.local.json
+CLAUDE.local.md

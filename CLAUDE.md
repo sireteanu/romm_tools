@@ -31,7 +31,9 @@ and tests create real symlinks - run the tests on Linux (CI: `.github/workflows/
 - Skills: `/test` (pyflakes + pytest), `/demo` (mock RomM + demo folders + the app; `screenshots`
   refreshes docs/screenshots), `/romm-check` (newest RomM releases against `romm_client.py`, plan first),
   `/release` (only when the owner asks: version, CHANGELOG, docs, privacy, push, watch the run).
-- Personal approvals go in `.claude/settings.local.json` (git-ignored).
+- Personal approvals go in `.claude/settings.local.json` (git-ignored); the owner's real setup (addresses,
+  shares, paths) in `CLAUDE.local.md` at the repo root (git-ignored, loaded automatically when present).
+- Background, the owner's way of working and open items: @.claude/project-context.md
 
 ## Credit (keep it)
 - amn-96 wrote the original save sync. Keep their copyright line in LICENSE, the credit in README,
