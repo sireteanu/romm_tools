@@ -15,3 +15,6 @@ rom-mapper-state.json
 rom-mapper-mapping.json*
 romm-mapper.json
 *.bak
+
+# Claude Code: personal settings and approvals for this repo
+.claude/settings.local.json

@@ -23,6 +23,16 @@ and tests create real symlinks - run the tests on Linux (CI: `.github/workflows/
   `python romm_tools.py --resync`
 - Docker: `docker compose up -d` (reads `.env`)
 
+## Claude Code workspace (`.claude/`)
+- `settings.json` (committed): lets the tests, lint, the demo and read-only git run without asking,
+  asks before `git push` (a push to `main` is a release), keeps `.env`, `data/` and `config/` unread, and
+  runs `.claude/hooks/check_file.py` after every Write/Edit: pyflakes on Python files and the Privacy rule
+  (real private IPs or e-mail addresses) on text files - fix what it reports.
+- Skills: `/test` (pyflakes + pytest), `/demo` (mock RomM + demo folders + the app; `screenshots`
+  refreshes docs/screenshots), `/romm-check` (newest RomM releases against `romm_client.py`, plan first),
+  `/release` (only when the owner asks: version, CHANGELOG, docs, privacy, push, watch the run).
+- Personal approvals go in `.claude/settings.local.json` (git-ignored).
+
 ## Credit (keep it)
 - amn-96 wrote the original save sync. Keep their copyright line in LICENSE, the credit in README,
   docs/save-sync.md, NOTICE.md and the dashboard footer, and their history in git. NOTICE.md lists

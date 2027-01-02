@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(python -m pytest)",
+      "Bash(python -m pytest *)",
+      "Bash(python -m pyflakes romm_tools.py src tests)",
+      "Bash(python -m pyflakes *)",
+      "Bash(pip install -r requirements.txt -r requirements-dev.txt)",
+      "Bash(python -m tests.mock_romm *)",
+      "Bash(python -m tests.demo_setup *)",
+      "Bash(python romm_tools.py --resync)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)"
+    ],
+    "ask": [
+      "Bash(git push)",
+      "Bash(git push *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./data/**)",
+      "Read(./config/**)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_file.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

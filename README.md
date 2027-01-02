@@ -366,6 +366,10 @@ SAVE_SYNC_FOLDER=1 STATE_SYNC_FOLDER=1 DATA_DIR=/tmp/demo/data SYNC_MODE=watch \
 SRC_BASE=/tmp/demo/roms DEST_PATH=/tmp/demo/mapping python romm_tools.py
 ```
 
+**Claude Code.** The repo has a Claude Code setup in [`.claude/`](.claude/): allowed commands, a hook
+that lints and privacy-checks every file Claude edits, and the skills `/test`, `/demo`, `/romm-check` and
+`/release`. [CLAUDE.md](CLAUDE.md) has the project rules it follows.
+
 **Releases.** Every push to `main` is released automatically
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
